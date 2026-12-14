@@ -1,0 +1,81 @@
+services:
+  nginx:
+    image: nginx:1.31.11-alpine3.24
+    container_name: wishenco-nginx
+    depends_on:
+      - php
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/_health" ]
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx/locations.conf:/etc/nginx/locations.conf:ro
+      - ./webapp/public:/var/www/html/public:ro
+    networks:
+      - wishenco-net
+
+  php:
+    build: ./webapp
+    container_name: wishenco-app
+    environment:
+      DB_DSN: ${DB_DSN:-mysql:host=wishenco-mysql;port=3306;dbname=test}
+      DB_USER: ${DB_USER:-test}
+      DB_PASSWORD: ${DB_PASSWORD:-test}
+      REDIS_HOST: ${REDIS_HOST:-wishenco-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./docker/cache:/root/.composer/cache:delegated
+      - ./webapp:/var/www/html:ro
+      - composer_cache:/root/.composer/cache:rw
+    networks:
+      - wishenco-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: wishenco-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - wishenco-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  mysql:
+    image: mysql:9.7.4-oracle
+    container_name: wishenco-mysql
+    environment:
+      MYSQL_DATABASE: test
+      MYSQL_USER: test
+      MYSQL_PASSWORD: test
+      MYSQL_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "mysqladmin", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    ports:
+      - "13306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - wishenco-net
+
+volumes:
+  mysql_data:
+  redis_data:
+  composer_cache:
+
+networks:
+  wishenco-net:
+    driver: bridge
