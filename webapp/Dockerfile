@@ -3,6 +3,8 @@ FROM php:8.6-fpm-alpine
 RUN apk add --no-cache \
     git \
     curl \
+    libpq \
+    postgresql-dev \
     unzip \
     libzip \
     libpng \
@@ -28,11 +30,11 @@ RUN docker-php-ext-configure intl \
       gd \
       zip \
       intl \
-      pdo_mysql \
+      pdo_pgsql \
       mbstring \
       pcntl \
       bcmath \
-  && apk del --no-cache libzip-dev icu-dev mysql-dev linux-headers
+  && apk del --no-cache libzip-dev icu-dev postgresql-dev linux-headers
 
 WORKDIR /var/www/html
 

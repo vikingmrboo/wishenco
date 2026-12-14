@@ -19,19 +19,24 @@ services:
     build: ./webapp
     container_name: wishenco-app
     environment:
-      DB_DSN: ${DB_DSN:-mysql:host=wishenco-mysql;port=3306;dbname=test}
-      DB_USER: ${DB_USER:-test}
-      DB_PASSWORD: ${DB_PASSWORD:-test}
+      DB_CONNECTION: ${DB_CONECTION:-pgsql}
+      DB_HOST: ${DB_HOST:-wishenco-pgsql}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_DATABASE: ${DB_DATABASE:-wishenco}
+      DB_USERNAME: ${DB_USER:-app}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
       REDIS_HOST: ${REDIS_HOST:-wishenco-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     depends_on:
-      mysql:
+      pgsql:
         condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
       - ./docker/cache:/root/.composer/cache:delegated
-      - ./webapp:/var/www/html:ro
+      - ./webapp:/var/www/html:delegated
       - composer_cache:/root/.composer/cache:rw
     networks:
       - wishenco-net
@@ -50,29 +55,28 @@ services:
       timeout: 3s
       retries: 10
 
-  mysql:
-    image: mysql:9.7.4-oracle
-    container_name: wishenco-mysql
+  pgsql:
+    image: postgres:15
+    container_name: wishenco-pgsql
     environment:
-      MYSQL_DATABASE: test
-      MYSQL_USER: test
-      MYSQL_PASSWORD: test
-      MYSQL_ROOT_PASSWORD: root
+      POSTGRES_USER: ${DATABASE_USER:-app}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-secret}
+      POSTGRES_DB: ${DATABASE_NAME:-wishenco}
     healthcheck:
-      test: ["CMD", "mysqladmin", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "pg_isready -U app -d wishenco"]
       interval: 5s
       timeout: 5s
       retries: 5
       start_period: 30s
     ports:
-      - "13306:3306"
+      - "15432:5432"
     volumes:
-      - mysql_data:/var/lib/mysql
+      - pgdata:/var/lib/postgresql/data
     networks:
       - wishenco-net
 
 volumes:
-  mysql_data:
+  pgdata:
   redis_data:
   composer_cache:
 
