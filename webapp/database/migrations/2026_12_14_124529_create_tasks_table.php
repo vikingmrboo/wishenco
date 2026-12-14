@@ -11,12 +11,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('tasks', function (Blueprint $table) {
+        Schema::create('wish', function (Blueprint $table) {
             $table->id();
-            $table->timestamps();
             // nullable, потому что у корневых элементов родителя нет
-            $table->unsignedBigInteger('parent_id')->nullable()->after('id');
-            $table->foreign('parent_id')->references('id')->on('tasks')->onDelete('cascade');
+            $table->string('title');
+            $table->boolean('private');
+            $table->string('session')->nullable();
+            $table->unsignedBigInteger('parent_id')->nullable();
+            $table->foreign('parent_id')->references('id')->on('wish')->onDelete('cascade');
+            $table->timestamps();
         });
     }
 
@@ -25,6 +28,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('tasks');
+        Schema::dropIfExists('wish');
     }
 };
