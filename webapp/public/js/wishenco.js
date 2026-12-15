@@ -1,0 +1,687 @@
+"use strict";
+const app = document.getElementById("app");
+const modalRoot = document.getElementById("modalRoot");
+const qs = (sel, root) => (root || document).querySelector(sel);
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+const API = {
+  async get(url){
+    try{
+      const r = await fetch(url);
+      let d = null; try{ d = await r.json(); }catch(e){}
+      return { ok:r.ok, status:r.status, data:d };
+    }catch(e){
+      toast("Ошибка сети");
+      return { ok:false, status:0, data:null };
+    }
+  },
+  async post(url, body){
+    try{
+      const r = await fetch(url, {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify(body)
+      });
+      let d = null; try{ d = await r.json(); }catch(e){}
+      return { ok:r.ok, status:r.status, data:d };
+    }catch(e){
+      toast("Ошибка сети");
+      return { ok:false, status:0, data:null };
+    }
+  }
+};
+
+function toast(msg){
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+/* ---------- палитра 52 ярких цвета по id ---------- */
+function hsl2rgb(h, s, l){
+  s /= 100; l /= 100;
+  const k = n => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0), f(8), f(4)].map(v => Math.round(v * 255));
+}
+function luminance(rgb){
+  const [r, g, b] = rgb.map(v => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function pillStyle(id){
+  const i = ((id - 1) % 52 + 52) % 52;
+  const h = Math.round(i * 137.508) % 360;
+  const s = i % 2 ? 88 : 74;
+  const l = i % 2 ? 58 : 50;
+  const txt = luminance(hsl2rgb(h, s, l)) > 0.5 ? "#33254f" : "#ffffff";
+  const top = `hsl(${h},${s}%,${Math.min(l + 16, 93)}%)`;
+  const bottom = `hsl(${h},${s}%,${Math.max(l - 14, 20)}%)`;
+  const edge = `hsl(${h},${s}%,${Math.max(l - 24, 15)}%)`;
+  return `background:linear-gradient(180deg,${top},${bottom});color:${txt};--pill-edge:${edge};`;
+}
+
+function turnHeader(user){
+  return `<h2 class="center turn">Ходит: <span class="turn-pill" style="${pillStyle(user.id)}">${esc(user.name)}</span></h2>`;
+}
+
+function confetti(n){
+  n = n || 90;
+  const colors = ["#ff5b8d","#ffd23f","#4cd15a","#40c4ff","#b06bff","#ff8a3d","#ff4d4d","#2ee6a8"];
+  for(let i = 0; i < n; i++){
+    const d = document.createElement("div");
+    d.className = "confetti";
+    d.style.left = Math.random() * 100 + "vw";
+    d.style.background = colors[i % colors.length];
+    d.style.width = (6 + Math.random() * 9) + "px";
+    d.style.height = (10 + Math.random() * 12) + "px";
+    d.style.borderRadius = Math.random() < 0.4 ? "50%" : "3px";
+    d.style.animationDuration = (1.6 + Math.random() * 1.7) + "s";
+    d.style.animationDelay = (Math.random() * 0.5) + "s";
+    d.style.opacity = "0.95";
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 4200);
+  }
+}
+
+/* ---------- слайд: форма игроков ---------- */
+function showSetup(){
+  let n = 2;
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Кто играет?</h2>
+      <p class="muted center">Занесите имена игроков — минимум двое</p>
+      <form id="setupForm" class="setup">
+        <div id="fields">
+          <label>Игрок 1<input placeholder="Имя игрока 1" autocomplete="off"></label>
+          <label>Игрок 2<input placeholder="Имя игрока 2" autocomplete="off"></label>
+        </div>
+        <button type="button" id="addPlayer" class="add-btn" title="Добавить игрока">+<span>Добавить игрока</span></button>
+        <div class="btn-row" style="justify-content:flex-start">
+          <button class="btn primary big" type="submit">Играть</button>
+        </div>
+      </form>
+    </section>`;
+
+  qs("#addPlayer").onclick = () => {
+    n++;
+    const label = document.createElement("label");
+    label.innerHTML = `Игрок ${n}<input placeholder="Имя игрока ${n}" autocomplete="off">`;
+    qs("#fields").appendChild(label);
+    qs("#fields").lastElementChild.querySelector("input").focus();
+  };
+
+  qs("#setupForm").onsubmit = async e => {
+    e.preventDefault();
+    const names = Array.from(qs("#fields").querySelectorAll("input"))
+      .map(i => i.value.trim()).filter(Boolean);
+    if(names.length < 2){ toast("Нужно минимум два игрока"); return; }
+    const res = await API.post("/api/v1/users/create", names);
+    if(res.ok && res.data && Array.isArray(res.data.users)){
+      showPlayers(res.data.users);
+    } else {
+      toast("Не удалось создать игроков");
+    }
+  };
+}
+
+/* ---------- слайд: игроки и вишенки ---------- */
+let users = [];
+let cherries = new Set();
+
+function showPlayers(list){
+  users = list;
+  cherries = new Set();
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Выберите вишенок 🍒</h2>
+      <p class="muted center">Щёлкните по пилюле, чтобы отметить вишенку — она исполнит желание</p>
+      <div class="pill-grid" id="pillGrid"></div>
+      <div class="btn-row">
+        <button class="btn primary big" id="makeBtn" disabled>Загадать</button>
+        <button class="btn big" id="randomBtn">Случайно</button>
+      </div>
+    </section>`;
+
+  function renderGrid(){
+    qs("#pillGrid").innerHTML = users.map(u => `
+      <button class="pill" style="${pillStyle(u.id)}" data-id="${u.id}">
+        ${cherries.has(u.id) ? '<span class="cherry-ic">🍒</span>' : ""}
+        <span>${esc(u.name)}</span>
+      </button>`).join("");
+    qs("#makeBtn").disabled = cherries.size === 0;
+  }
+  renderGrid();
+
+  qs("#pillGrid").onclick = e => {
+    const pill = e.target.closest(".pill");
+    if(!pill) return;
+    const id = Number(pill.dataset.id);
+    if(cherries.has(id)) cherries.delete(id); else cherries.add(id);
+    renderGrid();
+  };
+
+  qs("#randomBtn").onclick = openRandomModal;
+
+  // FIX: бэкенд возвращает { users: [...] }, а не { user: {...} }.
+  // Ход получает первый игрок-не-вишенка — та же логика, что в setCherries().
+  qs("#makeBtn").onclick = async () => {
+    const res = await API.post("/api/v1/cherry/set", {"cherries": Array.from(cherries)});
+    if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
+      const turnUser = res.data.users.find(u => !u.isCherry) || res.data.users[0];
+      showExecutor(turnUser);
+    } else {
+      toast("Не удалось назначить вишенок");
+    }
+  };
+
+  function openRandomModal(){
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="modal">
+          <h3 style="margin:0">Сколько вишенок отметить?</h3>
+          <input id="cnt" type="number" min="1" max="${users.length}" value="1">
+          <div class="btn-row" style="margin-top:2px">
+            <button class="btn primary" id="okRnd">Отметить</button>
+            <button class="btn" id="cancelRnd">Отмена</button>
+          </div>
+        </div>
+      </div>`;
+    const close = () => { modalRoot.innerHTML = ""; };
+    qs("#cancelRnd").onclick = close;
+    qs("#ovl").onclick = e => { if(e.target.id === "ovl") close(); };
+    qs("#okRnd").onclick = () => {
+      let n = parseInt(qs("#cnt").value, 10);
+      if(isNaN(n) || n < 1) n = 1;
+      n = Math.min(n, users.length);
+      const shuffled = users.slice().sort(() => Math.random() - 0.5);
+      cherries = new Set(shuffled.slice(0, n).map(u => u.id));
+      close();
+      renderGrid();
+      confetti(50);
+    };
+  }
+}
+
+/* ---------- слайд: исполнитель желания ---------- */
+function showExecutor(user){
+  let byCherry = null;
+  app.innerHTML = `
+    <section class="slide">
+      ${turnHeader(user)}
+      <h3 class="center">Как исполнится желание?</h3>
+      <div class="choice-row">
+        <button type="button" class="choice" data-v="1">
+          <span class="ci">🍒</span>Вишенкой<small>желание делает вишенка</small>
+        </button>
+        <button type="button" class="choice" data-v="0">
+          <span class="ci">🎯</span>На вишенке<small>исполнение направлено на вишенку — например, «дёргать вишенку за ухо 5 раз»</small>
+        </button>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary big" id="selectBtn" disabled>Выбрать</button>
+      </div>
+    </section>`;
+
+  app.querySelectorAll(".choice").forEach(btn => {
+    btn.onclick = () => {
+      byCherry = btn.dataset.v === "1";
+      app.querySelectorAll(".choice").forEach(b => b.classList.toggle("picked", b === btn));
+      qs("#selectBtn").disabled = false;
+    };
+  });
+
+  qs("#selectBtn").onclick = async () => {
+    const res = await API.post("/api/v1/cherry/select", { byCherry });
+    if(res.ok && res.data && res.data.user){
+      showChoiceSlide(res.data.user, "Загадай желание!", null, res.data.wishes || [], "Загадать");
+    } else {
+      toast("Не удалось выбрать способ исполнения");
+    }
+  };
+}
+
+/* ---------- слайд выбора: желания / варианты ---------- */
+function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
+  const items = (wishes || []).map(w => ({ id:w.id, title:w.title }));
+  let selected = null;
+
+  app.innerHTML = `
+    <section class="slide">
+      ${turnHeader(user)}
+      <h3 class="center">${esc(heading)}</h3>
+      <div class="cols">
+        <div class="col-list" id="list"></div>
+        <form id="addForm" class="side-form">
+          <label>Свой вариант<input id="wishInput" autocomplete="off"></label>
+          <div class="error" id="wishErr"></div>
+          <button class="btn green" type="submit">Добавить</button>
+        </form>
+      </div>
+      <div class="big-center" id="bigCenter"></div>
+      <div class="btn-row">
+        <button class="btn primary big" id="makeBtn" disabled>${esc(btnLabel)}</button>
+      </div>
+    </section>`;
+
+  const listEl = qs("#list");
+  const centerEl = qs("#bigCenter");
+  const makeBtn = qs("#makeBtn");
+
+  function renderList(){
+    listEl.innerHTML = items.map(w => `
+      <button type="button" class="row ${selected === w.id ? "selected" : ""}" data-id="${w.id}">${esc(w.title)}</button>
+    `).join("");
+    if(!items.length) listEl.innerHTML = `<p class="muted">Пока пусто — добавьте свой вариант справа</p>`;
+  }
+  renderList();
+
+  function pick(id){
+    if(selected === id){
+      selected = null;
+      centerEl.innerHTML = "";
+      makeBtn.disabled = true;
+      renderList();
+      return;
+    }
+    selected = id;
+    renderList();
+    const item = items.find(w => w.id === id);
+    centerEl.innerHTML = `<div class="wish-big">${esc(item.title)}</div>`;
+    makeBtn.disabled = false;
+    confetti();
+  }
+
+  listEl.onclick = e => {
+    const row = e.target.closest(".row");
+    if(row) pick(Number(row.dataset.id));
+  };
+
+  qs("#addForm").onsubmit = async e => {
+    e.preventDefault();
+    const errEl = qs("#wishErr");
+    errEl.textContent = "";
+    const value = qs("#wishInput").value.trim();
+    if(!value) return;
+    const res = await API.post("/api/v1/wish/create", { parentId, title:value });
+    if(!res.ok){
+      errEl.textContent = (res.data && res.data.message) || "Не удалось добавить вариант";
+      return;
+    }
+    const w = { id:res.data.id, title:res.data.title || value };
+    items.push(w);
+    renderList();
+    pick(w.id);
+    qs("#wishInput").value = "";
+  };
+
+  makeBtn.onclick = async () => {
+    if(selected == null) return;
+    const res = await API.post("/api/v1/wish/make", { id:selected });
+    if(res.ok && res.data){
+      handleMakeResponse(res.data);
+    } else {
+      toast("Не удалось загадать желание");
+    }
+  };
+}
+
+function handleMakeResponse(data){
+  if(data.showConditions){
+    showExecutionSlide(data.user, data.wish);
+  } else {
+    showChoiceSlide(data.user, data.wish.title, data.wish.id, data.wishes || [], "Далее");
+  }
+}
+
+/* ---------- общие функции для слайдов условий ---------- */
+function condRowsHTML(conditions, mode, selectedCondition, assignments){
+  return conditions.map(c => {
+    const isSel = (mode === "general" && selectedCondition === c.id) ||
+                  Object.values(assignments).includes(c.id);
+    return `<button type="button" class="row ${isSel ? "selected" : ""}" data-id="${c.id}">${esc(c.title)}</button>`;
+  }).join("") || `<p class="muted">Условий пока нет — создайте своё справа</p>`;
+}
+
+function splitTableHTML(cherryList, mode, pickedCherry, assignments, condTitle){
+  if(mode !== "split") return "";
+  return `<div class="cond-table">
+    ${cherryList.map(c => `
+      <button type="button" class="cond-row ${pickedCherry === c.id ? "picked" : ""}" data-id="${c.id}">
+        <span class="pill-mini" style="${pillStyle(c.id)}">${esc(c.name)}</span>
+        <span class="cond-val">${assignments[c.id] != null ? esc(condTitle(assignments[c.id])) : "—"}</span>
+      </button>`).join("")}
+  </div>`;
+}
+
+function bindConditionInteractions(root, st){
+  root.querySelector("#condList").onclick = e => {
+    const row = e.target.closest(".row");
+    if(!row) return;
+    const id = Number(row.dataset.id);
+    if(st.mode === "general"){
+      st.selectedCondition = st.selectedCondition === id ? null : id;
+    } else {
+      if(st.pickedCherry == null){ toast("Сначала выберите вишенку в таблице"); return; }
+      st.assignments[st.pickedCherry] = (st.assignments[st.pickedCherry] === id) ? null : id;
+    }
+    st.rerender();
+  };
+  const table = root.querySelector(".cond-table");
+  if(table){
+    table.onclick = e => {
+      const row = e.target.closest(".cond-row");
+      if(!row) return;
+      st.pickedCherry = (st.pickedCherry === Number(row.dataset.id)) ? null : Number(row.dataset.id);
+      st.rerender();
+    };
+  }
+  root.querySelector("#modeBtn").onclick = () => {
+    st.mode = st.mode === "general" ? "split" : "general";
+    st.rerender();
+  };
+  root.querySelector("#skipBtn").onclick = async () => {
+    const res = await API.post(st.endpoint, { conditions:[] });
+    if(res.ok && res.data) st.onDone(res.data);
+    else toast("Ошибка отправки");
+  };
+  root.querySelector("#setBtn").onclick = async () => {
+    if(!st.allFilled()) return;
+    const payload = st.mode === "general"
+      ? (st.selectedCondition != null ? [{ userId:null, conditionId:st.selectedCondition }] : [])
+      : st.cherryList.map(c => ({ userId:c.id, conditionId:st.assignments[c.id] }));
+    const res = await API.post(st.endpoint, { conditions: payload });
+    if(res.ok && res.data) st.onDone(res.data);
+    else toast("Ошибка отправки");
+  };
+}
+
+function bindForms(root, forms){
+  root.querySelectorAll("form.stack").forEach(form => {
+    const f = forms[Number(form.dataset.fi)];
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const errEl = form.querySelector(".error");
+      errEl.textContent = "";
+      const value = form.querySelector("input").value.trim();
+      if(!value) return;
+      await f.submit(value, errEl);
+    };
+  });
+}
+
+/* ---------- слайд условий исполнения ---------- */
+async function showExecutionSlide(user, wish){
+  const res = await API.get("/api/v1/wish/conditions/list?wishId=" + wish.id);
+  if(!res.ok || !res.data){ toast("Не удалось загрузить условия"); return; }
+  const conditions = res.data.conditions || [];
+  const cherryList = res.data.cherries || [];
+
+  const st = { mode:"general", assignments:{}, selectedCondition:null, pickedCherry:null };
+  const condTitle = id => {
+    const c = conditions.find(x => x.id === id);
+    return c ? c.title : "";
+  };
+  const allFilled = () => st.mode !== "split" || cherryList.every(c => st.assignments[c.id] != null);
+
+  function render(){
+    app.innerHTML = `
+      <section class="slide">
+        ${turnHeader(user)}
+        <h3 class="center">Создать дополнительный вопрос или условия</h3>
+        <div class="cols">
+          <div class="col-list" id="condList">${condRowsHTML(conditions, st.mode, st.selectedCondition, st.assignments)}</div>
+          <div class="side-form">
+            <form class="stack" data-fi="0">
+              <label>Дополнительный вопрос<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Создать</button>
+            </form>
+            <form class="stack" data-fi="1">
+              <label>Условие<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Задать</button>
+            </form>
+          </div>
+        </div>
+        <div class="mid">
+          <h3 class="center">Условие исполнения</h3>
+          <p class="muted center">Пропустите ход если не требуется</p>
+          <div class="center">
+            <button class="btn" id="modeBtn">${st.mode === "general" ? "Разделить условия" : "Общее условие"}</button>
+          </div>
+          ${splitTableHTML(cherryList, st.mode, st.pickedCherry, st.assignments, condTitle)}
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="skipBtn">Пропустить</button>
+          <button class="btn primary big" id="setBtn" ${allFilled() ? "" : "disabled"}>Задать</button>
+        </div>
+      </section>`;
+
+    bindConditionInteractions(app, {
+      ...st,
+      get mode(){ return st.mode; }, set mode(v){ st.mode = v; },
+      get assignments(){ return st.assignments; },
+      get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
+      get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
+      cherryList, endpoint:"/api/v1/wish/condition/set",
+      allFilled,
+      rerender: render,
+      onDone: data => showFinalSlide(data)
+    });
+
+    bindForms(app, [
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/wish/add", { parentId:wish.id, title:value });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить вопрос";
+            return;
+          }
+          showChoiceSlide(r.data.user, r.data.wish.title, r.data.wish.id, r.data.wishes || [], "Далее");
+        }
+      },
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/condition/create", { title:value, trigger:true });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
+            return;
+          }
+          conditions.push(r.data);
+          if(st.mode === "general") st.selectedCondition = r.data.id;
+          else if(st.pickedCherry != null) st.assignments[st.pickedCherry] = r.data.id;
+          render();
+          confetti(40);
+        }
+      }
+    ]);
+  }
+
+  render();
+}
+
+/* ---------- финальный слайд: условие завершения ---------- */
+function showFinalSlide(data){
+  const user = data.user;
+  const triggerConditions = data.triggerConditions || [];
+  const cherryList = data.cherries || [];
+  const conditions = data.conditions || [];
+
+  const st = { mode:"general", assignments:{}, selectedCondition:null, pickedCherry:null };
+  const condTitle = id => {
+    const c = conditions.find(x => x.id === id);
+    return c ? c.title : "";
+  };
+  const allFilled = () => st.mode !== "split" || cherryList.every(c => st.assignments[c.id] != null);
+
+  function render(){
+    const tcBlock = triggerConditions.length ? `
+      <div class="cond-final">
+        <b>Желание исполнится если:</b>
+        ${triggerConditions.map(t => `<div>Для ${esc(t.userName)} ${esc(t.title)}</div>`).join("")}
+      </div>` : "";
+
+    app.innerHTML = `
+      <section class="slide">
+        ${turnHeader(user)}
+        ${tcBlock}
+        <div class="cols">
+          <div class="col-list" id="condList">${condRowsHTML(conditions, st.mode, st.selectedCondition, st.assignments)}</div>
+          <div class="side-form">
+            <form class="stack" data-fi="0">
+              <label>Добавить условие завершения<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Добавить</button>
+            </form>
+          </div>
+        </div>
+        <div class="mid">
+          <h3 class="center">Условие завершения</h3>
+          <p class="muted center">Пропустите ход если не требуется</p>
+          <div class="center">
+            <button class="btn" id="modeBtn">${st.mode === "general" ? "Разделить условия" : "Общее условие"}</button>
+          </div>
+          ${splitTableHTML(cherryList, st.mode, st.pickedCherry, st.assignments, condTitle)}
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="skipBtn">Пропустить</button>
+          <button class="btn primary big" id="setBtn" ${allFilled() ? "" : "disabled"}>Готово</button>
+        </div>
+      </section>`;
+
+    bindConditionInteractions(app, {
+      get mode(){ return st.mode; }, set mode(v){ st.mode = v; },
+      get assignments(){ return st.assignments; },
+      get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
+      get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
+      cherryList, endpoint:"/api/v1/wish/complete",
+      allFilled,
+      rerender: render,
+      onDone: data => showResult(data)
+    });
+
+    bindForms(app, [
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/condition/create", { title:value, trigger:false });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
+            return;
+          }
+          conditions.push(r.data);
+          if(st.mode === "general") st.selectedCondition = r.data.id;
+          else if(st.pickedCherry != null) st.assignments[st.pickedCherry] = r.data.id;
+          render();
+          confetti(40);
+        }
+      }
+    ]);
+  }
+
+  render();
+}
+
+/* ---------- слайд событий и действий ---------- */
+function showResult(data){
+  const conds = data.conditions || [];
+  const acts = data.actions || [];
+  const fins = data.finishes || [];
+  const generalFin = data.finishGeneral || null;
+  if(conds.length) showEvents(conds, generalFin);
+  else if(acts.length || fins.length || generalFin) showActions(acts, fins, generalFin);
+  else showEnd();
+}
+
+function showEvents(conds, generalFin){
+  let viewing = null;
+  function render(){
+    if(viewing == null){
+      app.innerHTML = `
+        <section class="slide">
+          <h2 class="center">События! 🎲</h2>
+          <p class="muted center">Нажмите на пилюлю, чтобы увидеть действие</p>
+          <div class="pill-grid">
+            ${conds.map((c, i) => `
+              <button class="pill" style="${pillStyle(c.user.id)}" data-i="${i}">${esc(c.condition.title)}</button>`).join("")}
+          </div>
+        </section>`;
+      app.querySelectorAll(".pill").forEach(p => {
+        p.onclick = () => { viewing = Number(p.dataset.i); render(); };
+      });
+    } else {
+      const c = conds[viewing];
+      const fin = c.finish || generalFin;
+      app.innerHTML = `
+        <section class="slide">
+          <div class="big-center" style="min-height:180px">
+            <div class="wish-big">${esc(c.user.name)}: ${esc(c.action)}</div>
+          </div>
+          ${fin ? `
+          <div class="cond-final">
+            <b>Условие выхода:</b>
+            <div>${esc(fin.title)}</div>
+          </div>` : ""}
+          <div class="btn-row">
+            <button class="btn primary big" id="backBtn">Готово</button>
+          </div>
+        </section>`;
+      qs("#backBtn").onclick = () => { viewing = null; render(); };
+    }
+  }
+  render();
+}
+
+function showActions(acts, fins, generalFin){
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Действия! 🎉</h2>
+      <ul class="actions">
+        ${acts.map(a => `
+          <li><span class="pill-mini" style="${pillStyle(a.user.id)}">${esc(a.user.name)}</span> ${esc(a.action)}</li>`).join("")}
+      </ul>
+      ${generalFin ? `
+        <div class="cond-final">
+          <b>Условие выхода:</b>
+          <div>${esc(generalFin.title)}</div>
+        </div>` : fins.length ? `
+        <div class="cond-final">
+          <b>Условие выхода:</b>
+          ${fins.map(f => `
+            <div><span class="pill-mini" style="${pillStyle(f.user.id)}">${esc(f.user.name)}</span> ${esc(f.condition.title)}</div>`).join("")}
+        </div>` : ""}
+      <p class="muted center">Игра началась — вишенки следят за условиями выхода, остальные за исполнением</p>
+    </section>`;
+}
+
+function showEnd(){
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Готово! 🎉</h2>
+      <p class="center muted">Желание загадано, условий нет — приятной игры!</p>
+    </section>`;
+}
+
+/* ---------- рестарт ---------- */
+document.getElementById("restartBtn").onclick = async () => {
+  const res = await API.get("/api/v1/restart");
+  if(res.status === 201) location.reload();
+  else toast("Не удалось начать новую игру");
+};
+
+/* ---------- старт ---------- */
+(async function init(){
+  const res = await API.get("/api/v1/cherry/get");
+  if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
+    showPlayers(res.data.users);
+  } else {
+    showSetup();
+  }
+})();
