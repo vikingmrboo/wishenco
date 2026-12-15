@@ -1,0 +1,391 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Condition;
+use App\Models\Wish;
+use App\Services\GameService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+
+class WishController extends Controller
+{
+    /**
+     * POST /api/v1/wish/create
+     * Тело: {"parentId": null, "title": "Пить"}.
+     * parentId = null — новое действие (корневое желание), иначе — вариант ответа на вопрос.
+     * Шаблон пишется в базу; выбор в партии остаётся в кэше.
+     * Ошибка — HTTP 400 {"message": "..."}.
+     * Успех — HTTP 200 {"id": 22, "title": "..."}
+     */
+    public function create(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'parentId' => ['nullable', 'integer', 'exists:wishes,id'],
+            'title' => ['required', 'string', 'min:2', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => $validator->errors()->first(),
+            ], 400);
+        }
+
+        $wish = Wish::create([
+            'parent_id' => $request->input('parentId'),
+            'title' => trim($request->input('title')),
+            'chosen' => false,
+        ]);
+
+        return response()->json([
+            'id' => $wish->id,
+            'title' => $wish->title,
+        ]);
+    }
+
+    /**
+     * POST /api/v1/wish/make
+     * Тело: {"id": 10} — id выбранного действия, вопроса или ответа.
+     * В ответе wish — всегда выбранный узел, wishes — его прямые потомки.
+     * Выбор хранится в кэше; ход передаётся следующему не-вишенке.
+     */
+    public function make(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'id' => ['required', 'integer', 'exists:wishes,id'],
+        ]);
+
+        $wish  = Wish::findOrFail($data['id']);
+        $state = GameService::state();
+
+        if ($wish->parent_id === null) {
+            // Выбрано действие (корневое желание) — новое дерево, ответы сбрасываются.
+            $state['selectedWishId'] = $wish->id;
+            $state['chosenWishId']   = $wish->id;
+            $state['answers']        = [];
+        } elseif ((int) $wish->parent_id === (int) $state['selectedWishId']) {
+            // Выбран вопрос дерева — сам выбор никуда не пишется.
+        } else {
+            // Выбран ответ на вопрос: фиксируем его в кэше.
+            // Переписываем ключ с конца массива, чтобы порядок $answers
+            // всегда отражал последний выбор пользователя.
+            unset($state['answers'][$wish->parent_id]);
+            $state['answers'][$wish->parent_id] = $wish->id;
+        }
+
+        // Если вопросов у корня нет вовсе или все закрыты — переходим к условиям исполнения.
+        $hasOpenQuestions = Wish::where('parent_id', $state['selectedWishId'])
+            ->get()
+            ->contains(fn (Wish $q) => !isset($state['answers'][$q->id]));
+
+        if (!$hasOpenQuestions && $wish->parent_id !== null) {
+            $state['stage'] = 'exec';
+        }
+
+        GameService::putState($state);
+        GameService::nextTurn();
+
+        $wishes = Wish::where('parent_id', $wish->id)->orderBy('id')->get();
+
+        return response()->json($this->makeResponse(
+            $wish,
+            $wishes->map(fn (Wish $w) => GameService::wishShape($w))->values()->all(),
+            $wishes->isEmpty()
+        ));
+    }
+
+    /**
+     * POST /api/v1/wish/add
+     * Тело: {"parentId": 10, "title": "Что пьёт?"} — новый дополнительный вопрос (шаблон в базе).
+     * Ход передаётся следующему игроку, который отвечает на вопрос вариантами.
+     */
+    public function add(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'parentId' => ['required', 'integer', 'exists:wishes,id'],
+            'title' => ['required', 'string', 'min:2', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => $validator->errors()->first(),
+            ], 400);
+        }
+
+        $question = Wish::create([
+            'parent_id' => $request->input('parentId'),
+            'title' => trim($request->input('title')),
+            'chosen' => false,
+        ]);
+
+        GameService::nextTurn();
+
+        return response()->json($this->makeResponse($question, [], false));
+    }
+
+    /**
+     * GET /api/v1/wish/conditions/list?wishId=10
+     * Условия-шаблоны исполнения (trigger = true) из базы + вишенки текущей партии из кэша.
+     */
+    public function conditionsList(Request $request): JsonResponse
+    {
+        $request->validate([
+            'wishId' => ['required', 'integer', 'exists:wishes,id'],
+        ]);
+
+        return response()->json([
+            'conditions' => Condition::query()->where('trigger', 1)->orderBy('id')->get()
+                ->map(fn (Condition $c) => [
+                    'id'      => $c->id,
+                    'title'   => $c->title,
+                    'trigger' => (bool) $c->trigger,
+                ])
+                ->all(),
+            'cherries' => GameService::cherries(),
+        ]);
+    }
+
+    /**
+     * POST /api/v1/wish/condition/set
+     * Тело: {"conditions": [{"userId": 5, "conditionId": 10}, {"userId": null, "conditionId": 10}]}
+     * userId = null — общее условие; {"conditions": []} — ход без условия.
+     * Условия партии хранятся в кэше. Ответ переводит игру к условию завершения,
+     * в каталоге conditions — только условия завершения (trigger = false).
+     */
+    public function setCondition(Request $request): JsonResponse
+    {
+        $data = $this->validateConditions($request);
+        if ($data === null) {
+            return response()->json([
+                'message' => 'Некорректный список условий',
+            ], 400);
+        }
+
+        $state = GameService::state();
+
+        if (!$state['selectedWishId']) {
+            return response()->json(['message' => 'Желание не выбрано'], 400);
+        }
+
+        $rows = [];
+        $triggerConditions = [];
+
+        foreach ($data['conditions'] as $row) {
+            if (empty($row['conditionId'])) {
+                continue;
+            }
+
+            $rows[] = [
+                'userId'      => isset($row['userId']) && $row['userId'] !== null
+                    ? (int) $row['userId'] : null,
+                'conditionId' => (int) $row['conditionId'],
+            ];
+
+            $condition = Condition::find($row['conditionId']);
+            if ($condition && $condition->trigger) {
+                $user = !empty($row['userId'])
+                    ? collect(GameService::getUsers())->firstWhere('id', (int) $row['userId'])
+                    : null;
+
+                $triggerConditions[] = [
+                    'userName' => $user ? $user['name'] : 'Общее условие',
+                    'title'    => $condition->title,
+                ];
+            }
+        }
+
+        $state['conditions']['exec'] = $rows;
+
+        if ($state['stage'] === 'exec') {
+            $state['stage'] = 'finish';
+        }
+        GameService::putState($state);
+        GameService::nextTurn();
+
+        return response()->json([
+            'user'              => GameService::currentUser(),
+            'triggerConditions' => $triggerConditions,
+            'cherries'          => GameService::cherries(),
+            // Каталог для слайда условия завершения: только trigger = false.
+            'conditions'        => Condition::query()
+                ->where('trigger', false)
+                ->orderBy('id')
+                ->get()
+                ->map(fn (Condition $c) => GameService::conditionShape($c))
+                ->values()
+                ->all(),
+        ]);
+    }
+
+    /**
+     * POST /api/v1/wish/complete
+     * Тело такое же, как у /wish/condition/set. Условия завершения запоминаются
+     * в кэше, затем возвращается итог партии. События (conditions) собираются
+     * ТОЛЬКО из исполнительных условий партии (trigger = true), сохранённых
+     * в /wish/condition/set — присланное тело на события не влияет.
+     */
+    public function complete(Request $request): JsonResponse
+    {
+        $data = $this->validateConditions($request);
+        if ($data === null) {
+            return response()->json([
+                'message' => 'Некорректный список условий',
+            ], 400);
+        }
+
+        $state = GameService::state();
+        $root = Wish::find($state['selectedWishId']);
+
+        if (!$root) {
+            return response()->json(['message' => 'Желание не выбрано'], 400);
+        }
+
+        // Условия завершения — только в кэш, на события не влияют.
+        $finishRows = [];
+        foreach ($data['conditions'] as $row) {
+            if (empty($row['conditionId'])) {
+                continue;
+            }
+            $finishRows[] = [
+                'userId'      => isset($row['userId']) && $row['userId'] !== null
+                    ? (int) $row['userId'] : null,
+                'conditionId' => (int) $row['conditionId'],
+            ];
+        }
+
+        $state['conditions']['finish'] = $finishRows;
+        $state['stage'] = 'done';
+        GameService::putState($state);
+
+        // События — строго из исполнительных условий партии (trigger = true).
+        $execRows = $state['conditions']['exec'] ?? [];
+
+        $execConditions = Condition::query()
+            ->whereIn('id', collect($execRows)->pluck('conditionId')->unique()->all())
+            ->where('trigger', true)
+            ->get()
+            ->keyBy('id');
+
+        $action = $this->actionTitle($root);
+
+        $conditions = [];
+        $actions = [];
+
+        foreach (GameService::cherries() as $cherry) {
+            $row = collect($execRows)->firstWhere('userId', (int) $cherry['id'])
+                ?? collect($execRows)->firstWhere('userId', null);
+
+            if ($row) {
+                $condition = $execConditions[$row['conditionId']] ?? null;
+                // Двойная защита: даже если что-то протекло мимо SQL-фильтра,
+                // trigger = false отсекается на уровне сборки массива.
+                if ($condition && $condition->trigger) {
+                    $conditions[] = [
+                        'user'      => $cherry,
+                        'condition' => GameService::conditionShape($condition),
+                        'action'    => $action,
+                    ];
+                }
+            }
+
+            $actions[] = [
+                'user'   => $cherry,
+                'action' => $action,
+            ];
+        }
+
+        return response()->json([
+            'conditions' => $conditions,
+            'actions'    => $actions,
+        ]);
+    }
+
+    /** Валидация тела условия: [{"userId": 5, "conditionId": 10}, ...] */
+    private function validateConditions(Request $request): ?array
+    {
+        $validator = Validator::make($request->all(), [
+            'conditions' => ['required', 'array'],
+            'conditions.*.userId' => ['nullable', 'integer'],
+            'conditions.*.conditionId' => ['nullable', 'integer', 'exists:conditions,id'],
+        ]);
+
+        if ($validator->fails()) {
+            return null;
+        }
+
+        // игроки теперь живут в кэше, а не в таблице players
+        $userIds = array_map(fn ($u) => (int) $u['id'], GameService::getUsers());
+
+        foreach ($request->input('conditions', []) as $row) {
+            if (!empty($row['userId']) && !in_array((int) $row['userId'], $userIds, true)) {
+                return null;
+            }
+        }
+
+        return $request->validate([
+            'conditions' => ['required', 'array'],
+        ]);
+    }
+
+    /** Сборка ответа для слайдов желаний/вариантов/условий. */
+    private function makeResponse(?Wish $wish, array $wishes, bool $showConditions): array
+    {
+        return [
+            'user' => GameService::currentUser(),
+            'wish' => $wish ? GameService::wishShape($wish) : null,
+            'wishes' => $wishes,
+            'showConditions' => $showConditions,
+        ];
+    }
+
+    /**
+     * Полный текст действия: корневое желание + вся цепочка выбранных ответов.
+     * Порядок звеньев — порядок ответов пользователя (порядок ключей в $answers,
+     * который make() поддерживает как хронологию последнего выбора).
+     */
+    private function actionTitle(Wish $root): string
+    {
+        $answers = GameService::state()['answers'];
+        if ($answers === []) {
+            return $root->title;
+        }
+
+        // Все выбранные ответы одним запросом, ключ — id.
+        $answerModels = Wish::whereIn('id', array_values($answers))
+            ->get()
+            ->keyBy('id');
+
+        // Все вопросы цепочки: дети корня + дети самих ответов, сгруппированы по родителю.
+        $questions = Wish::query()
+            ->where('parent_id', $root->id)
+            ->orWhereIn('parent_id', $answerModels->keys())
+            ->orderBy('id')
+            ->get()
+            ->groupBy('parent_id');
+
+        // Идём от корня: у текущего узла ищем вопрос с записанным ответом.
+        $parts    = [$root->title];
+        $parentId = $root->id;
+
+        while (true) {
+            $question = ($questions[$parentId] ?? collect())
+                ->first(fn (Wish $q) => isset($answers[$q->id]));
+
+            if (!$question) {
+                break;
+            }
+
+            $answer = $answerModels[$answers[$question->id]] ?? null;
+            if (!$answer) {
+                break;
+            }
+
+            $parts[]  = $answer->title;
+            $parentId = $answer->id;
+        }
+
+        return implode(' ', $parts);
+    }
+}

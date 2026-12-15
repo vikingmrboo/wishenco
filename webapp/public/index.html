@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WishEnCo — игра в желания</title>
+<link rel="icon" href="/images/favicon.png">
+<style>
+  :root{
+    --ink:#3a2b58;
+    --panel:#fffdf4;
+    --border:#4a3577;
+    --red:#d81b3f;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    font-family:"Trebuchet MS", Verdana, Tahoma, sans-serif;
+    color:var(--ink);
+    min-height:100vh;
+    background:
+      radial-gradient(circle at 8% 12%, rgba(255,214,10,.35) 0 70px, transparent 71px),
+      radial-gradient(circle at 90% 25%, rgba(64,196,255,.30) 0 90px, transparent 91px),
+      radial-gradient(circle at 15% 78%, rgba(76,220,120,.30) 0 80px, transparent 81px),
+      radial-gradient(circle at 75% 85%, rgba(255,91,141,.25) 0 60px, transparent 61px),
+      repeating-linear-gradient(45deg, rgba(255,255,255,.05) 0 24px, rgba(0,0,0,.02) 24px 48px),
+      linear-gradient(160deg,#ffe9a8 0%,#ffd1e8 45%,#c8f0ff 100%);
+    background-attachment:fixed;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 22px; gap:12px;
+  }
+  .logo{ display:flex; align-items:center; gap:14px; min-width:0; }
+  .logo img{
+    width:56px; height:56px; border-radius:14px; object-fit:cover; background:#fff;
+    border:3px solid var(--border); box-shadow:4px 4px 0 rgba(58,43,88,.25);
+  }
+  .logo h1{
+    margin:0; font-size:1.7rem; letter-spacing:.5px;
+    text-shadow:2px 2px 0 #fff, 4px 4px 0 rgba(58,43,88,.2);
+    white-space:nowrap;
+  }
+  #restartBtn{
+    width:52px; height:52px; border-radius:50%; flex:none;
+    border:3px solid var(--border); background:#ffd23f; color:#3a2b58;
+    font-size:1.5rem; cursor:pointer; display:flex; align-items:center; justify-content:center;
+    box-shadow:0 5px 0 #b8860b, 0 8px 14px rgba(0,0,0,.25);
+    transition:transform .08s;
+  }
+  #restartBtn:hover{ filter:brightness(1.05); }
+  #restartBtn:active{ transform:translateY(4px); box-shadow:0 1px 0 #b8860b; }
+
+  .slide{
+    max-width:980px; margin:14px auto 40px; padding:26px 28px 30px;
+    background:var(--panel);
+    border:4px solid var(--border); border-radius:26px;
+    box-shadow:10px 10px 0 rgba(58,43,88,.25), 0 22px 40px rgba(0,0,0,.15);
+    animation: slideIn .35s ease-out;
+  }
+  @keyframes slideIn{ from{ opacity:0; transform:translateY(18px);} to{ opacity:1; transform:none;} }
+
+  h2{ margin:.2em 0 .3em; }
+  h3{ margin:.4em 0 .5em; }
+  .center{ text-align:center; }
+  .muted{ color:#7a6f96; font-size:.95rem; }
+  .turn{ font-size:1.9rem; }
+  .turn-pill{
+    display:inline-block; padding:6px 22px; border-radius:999px; font-weight:800;
+  }
+
+  /* ---------- пилюли ---------- */
+  .pill-grid{
+    display:flex; flex-wrap:wrap; gap:16px 18px; justify-content:center; margin:18px 0;
+  }
+  .pill{
+    position:relative; display:flex; align-items:center; justify-content:center;
+    min-width:230px; max-width:340px; padding:15px 34px;
+    border-radius:999px; border:none; cursor:pointer;
+    font-family:inherit; font-weight:800; font-size:1.25rem; color:#fff;
+    box-shadow:
+      inset 0 3px 6px rgba(255,255,255,.55),
+      inset 0 -6px 12px rgba(0,0,0,.28),
+      0 6px 0 var(--pill-edge, rgba(0,0,0,.4)),
+      0 12px 18px rgba(0,0,0,.3);
+    transition:transform .1s;
+    overflow:hidden;
+  }
+  .pill::before{
+    content:""; position:absolute; left:10px; right:10px; top:3px; height:46%;
+    border-radius:999px 999px 55% 55% / 999px 999px 60% 60%;
+    background:linear-gradient(180deg, rgba(255,255,255,.6), rgba(255,255,255,.05));
+    pointer-events:none;
+  }
+  .pill:hover{ transform:translateY(-2px) scale(1.02); }
+  .pill:active{ transform:translateY(3px); }
+  .pill .cherry-ic{
+    position:absolute; left:14px; top:50%; transform:translateY(-50%);
+    font-size:1.5rem; filter:drop-shadow(0 2px 2px rgba(0,0,0,.35));
+    animation:popIn .25s ease-out;
+  }
+  @keyframes popIn{ from{ transform:translateY(-50%) scale(0);} to{ transform:translateY(-50%) scale(1);} }
+  .pill-mini{
+    display:inline-block; padding:5px 16px; border-radius:999px; font-weight:800; font-size:.95rem;
+    box-shadow:inset 0 2px 4px rgba(255,255,255,.5), inset 0 -3px 6px rgba(0,0,0,.25), 0 3px 0 var(--pill-edge, rgba(0,0,0,.4));
+  }
+
+  /* ---------- кнопки ---------- */
+  .btn{
+    font-family:inherit; font-weight:800; font-size:1.05rem;
+    padding:12px 28px; border-radius:999px; cursor:pointer;
+    border:3px solid #2f2350; background:#ffd23f; color:#3a2b58;
+    box-shadow:0 5px 0 #b8860b, 0 8px 14px rgba(0,0,0,.2);
+    transition:transform .08s, box-shadow .08s;
+  }
+  .btn:active{ transform:translateY(4px); box-shadow:0 1px 0 #b8860b; }
+  .btn.primary{ background:#ff5b8d; color:#fff; box-shadow:0 5px 0 #b62b5f, 0 8px 14px rgba(0,0,0,.2); }
+  .btn.primary:active{ box-shadow:0 1px 0 #b62b5f; }
+  .btn.green{ background:#4cd15a; color:#1d4a24; box-shadow:0 5px 0 #2a9136, 0 8px 14px rgba(0,0,0,.2); }
+  .btn.green:active{ box-shadow:0 1px 0 #2a9136; }
+  .btn.big{ font-size:1.25rem; padding:14px 42px; }
+  .btn:disabled{
+    background:#cfc9de; color:#8b85a0; border-color:#b5aed0;
+    box-shadow:none; cursor:not-allowed; transform:none;
+  }
+  .btn-row{
+    display:flex; gap:16px; justify-content:center; flex-wrap:wrap; margin-top:22px;
+  }
+
+  /* ---------- форма игроков ---------- */
+  .setup{ max-width:420px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .setup label{ display:flex; flex-direction:column; gap:5px; font-weight:800; }
+  .setup input, .side-form input{
+    font-family:inherit; font-size:1.05rem; padding:11px 16px;
+    border:3px solid #cbbfec; border-radius:14px; background:#fff; color:var(--ink);
+    outline:none;
+  }
+  .setup input:focus, .side-form input:focus{ border-color:#8a6fd1; }
+  .add-btn{
+    align-self:flex-start; display:flex; align-items:center; justify-content:center;
+    font-family:inherit; font-weight:800; font-size:1.2rem; cursor:pointer;
+    width:52px; height:52px; padding:0;
+    border-radius:50%; border:3px solid #1d4a24; background:#4cd15a; color:#1d4a24;
+    box-shadow:0 4px 0 #2a9136;
+    transition:transform .08s;
+    position:relative;
+  }
+  .add-btn span{
+    position:absolute; left:64px; white-space:nowrap; font-size:.9rem; color:#7a6f96; font-weight:700;
+  }
+  .add-btn:active{ transform:translateY(3px); box-shadow:0 1px 0 #2a9136; }
+
+  /* ---------- колонки ---------- */
+  .cols{
+    display:flex; gap:26px; align-items:flex-start; justify-content:center; flex-wrap:wrap; margin-top:8px;
+  }
+  .col-list{
+    flex:1 1 300px; max-width:380px; display:flex; flex-direction:column; gap:10px; min-height:60px;
+  }
+  .row{
+    font-family:inherit; text-align:left; font-weight:700; font-size:1.05rem;
+    padding:12px 18px; border-radius:16px; cursor:pointer;
+    border:3px solid #cbbfec; background:#fff; color:var(--ink);
+    box-shadow:0 3px 0 rgba(58,43,88,.15);
+    transition:transform .08s;
+  }
+  .row:hover{ transform:translateX(4px); border-color:#8a6fd1; }
+  .row.selected{
+    border-color:#2f2350; background:#ffe9a8;
+    box-shadow:0 3px 0 rgba(58,43,88,.35);
+  }
+  .row.selected::after{ content:" ✔"; color:#2a9136; font-weight:900; }
+  .side-form{
+    flex:1 1 300px; max-width:380px; display:flex; flex-direction:column; gap:10px;
+    background:#f4efff; border:3px dashed #8a6fd1; border-radius:20px; padding:16px;
+  }
+  .side-form label{ display:flex; flex-direction:column; gap:5px; font-weight:800; }
+  .error{ color:var(--red); font-weight:700; min-height:1.1em; font-size:.95rem; }
+  .stack{ display:flex; flex-direction:column; gap:6px; margin-bottom:6px; }
+  .side-form .btn{ align-self:flex-start; }
+
+  /* ---------- выбор исполнителя ---------- */
+  .choice-row{ display:flex; gap:22px; justify-content:center; flex-wrap:wrap; margin:20px 0; }
+  .choice{
+    font-family:inherit; cursor:pointer; font-weight:800; font-size:1.3rem; color:var(--ink);
+    width:250px; padding:24px 18px; border-radius:22px;
+    border:4px solid #cbbfec; background:#fff; display:flex; flex-direction:column; align-items:center; gap:8px;
+    box-shadow:0 6px 0 rgba(58,43,88,.2);
+  }
+  .choice small{ font-weight:600; color:#7a6f96; font-size:.9rem; }
+  .choice .ci{ font-size:2.6rem; }
+  .choice.picked{ border-color:#2f2350; background:#ffe9a8; box-shadow:0 6px 0 rgba(58,43,88,.4); }
+
+  /* ---------- большой центр ---------- */
+  .big-center{
+    min-height:140px; display:flex; align-items:center; justify-content:center;
+    padding:10px 0; margin:4px 0;
+  }
+  .wish-big{
+    font-size:clamp(2.1rem, 6.5vw, 4.6rem); font-weight:900; line-height:1.15;
+    text-align:center; color:#2f2350;
+    text-shadow:2px 2px 0 #ffd23f, 4px 4px 0 rgba(58,43,88,.25);
+    animation:wishIn 1.15s cubic-bezier(.22,1,.36,1) both;
+    transform-origin:center;
+  }
+  @keyframes wishIn{
+    0%{ opacity:0; transform:scale(.15); }
+    38%{ opacity:1; transform:scale(2.7); }
+    68%{ transform:scale(.94); }
+    100%{ opacity:1; transform:scale(1); }
+  }
+
+  /* ---------- конфетти ---------- */
+  .confetti{
+    position:fixed; top:-24px; z-index:1200; pointer-events:none;
+    border-radius:3px;
+    animation:fall linear forwards;
+  }
+  @keyframes fall{
+    to{ transform:translateY(112vh) rotate(760deg); opacity:.85; }
+  }
+
+  /* ---------- условия ---------- */
+  .mid{ margin-top:26px; padding-top:18px; border-top:3px dashed #cbbfec; }
+  .cond-table{
+    max-width:640px; margin:16px auto 0; display:flex; flex-direction:column; gap:10px;
+  }
+  .cond-row{
+    font-family:inherit; display:flex; align-items:center; justify-content:space-between; gap:14px;
+    padding:10px 14px; border-radius:18px; cursor:pointer;
+    border:3px solid #cbbfec; background:#fff; box-shadow:0 3px 0 rgba(58,43,88,.15);
+  }
+  .cond-row.picked{ border-color:#2f2350; background:#ffe9a8; box-shadow:0 3px 0 rgba(58,43,88,.4); }
+  .cond-val{ font-weight:700; color:#5d4f85; }
+
+  /* ---------- модалка ---------- */
+  .overlay{
+    position:fixed; inset:0; background:rgba(47,25,66,.55); z-index:1000;
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .modal{
+    background:var(--panel); border:4px solid var(--border); border-radius:22px;
+    padding:26px 30px; box-shadow:10px 10px 0 rgba(58,43,88,.35);
+    display:flex; flex-direction:column; gap:14px; align-items:center;
+    animation:popIn2 .2s ease-out;
+  }
+  @keyframes popIn2{ from{ transform:scale(.7); opacity:0;} to{ transform:scale(1); opacity:1;} }
+  .modal input{
+    font-family:inherit; font-size:1.3rem; width:120px; text-align:center; padding:10px;
+    border:3px solid #cbbfec; border-radius:14px; outline:none;
+  }
+  .modal input:focus{ border-color:#8a6fd1; }
+
+  .toast{
+    position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
+    background:#2f2350; color:#fff; font-weight:700; padding:12px 24px;
+    border-radius:999px; z-index:1300; box-shadow:0 8px 20px rgba(0,0,0,.35);
+    animation:popIn2 .2s ease-out;
+  }
+
+  .actions{ list-style:none; padding:0; margin:16px auto; max-width:560px; display:flex; flex-direction:column; gap:12px; }
+  .actions li{
+    background:#fff; border:3px solid #cbbfec; border-radius:18px; padding:14px 18px;
+    font-weight:700; display:flex; align-items:center; gap:12px; box-shadow:0 3px 0 rgba(58,43,88,.15);
+  }
+  .cond-final{
+    background:#fff3cd; border:3px solid #ffd23f; border-radius:18px;
+    padding:14px 20px; max-width:640px; margin:12px auto;
+  }
+  .cond-final b{ display:block; margin-bottom:6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <img src="/images/logo.jpeg" alt="WishEnCo">
+    <h1>WishEnCo</h1>
+  </div>
+  <button id="restartBtn" title="Начать новую игру" aria-label="Начать новую игру">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7"/>
+      <polyline points="3 4 3 9 8 9"/>
+    </svg>
+  </button>
+</header>
+
+<main id="app"></main>
+<div id="modalRoot"></div>
+
+<script>
+"use strict";
+const app = document.getElementById("app");
+const modalRoot = document.getElementById("modalRoot");
+const qs = (sel, root) => (root || document).querySelector(sel);
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+const API = {
+  async get(url){
+    try{
+      const r = await fetch(url);
+      let d = null; try{ d = await r.json(); }catch(e){}
+      return { ok:r.ok, status:r.status, data:d };
+    }catch(e){
+      toast("Ошибка сети");
+      return { ok:false, status:0, data:null };
+    }
+  },
+  async post(url, body){
+    try{
+      const r = await fetch(url, {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify(body)
+      });
+      let d = null; try{ d = await r.json(); }catch(e){}
+      return { ok:r.ok, status:r.status, data:d };
+    }catch(e){
+      toast("Ошибка сети");
+      return { ok:false, status:0, data:null };
+    }
+  }
+};
+
+function toast(msg){
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+/* ---------- палитра 52 ярких цвета по id ---------- */
+function hsl2rgb(h, s, l){
+  s /= 100; l /= 100;
+  const k = n => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0), f(8), f(4)].map(v => Math.round(v * 255));
+}
+function luminance(rgb){
+  const [r, g, b] = rgb.map(v => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function pillStyle(id){
+  const i = ((id - 1) % 52 + 52) % 52;
+  const h = Math.round(i * 137.508) % 360;
+  const s = i % 2 ? 88 : 74;
+  const l = i % 2 ? 58 : 50;
+  const txt = luminance(hsl2rgb(h, s, l)) > 0.5 ? "#33254f" : "#ffffff";
+  const top = `hsl(${h},${s}%,${Math.min(l + 16, 93)}%)`;
+  const bottom = `hsl(${h},${s}%,${Math.max(l - 14, 20)}%)`;
+  const edge = `hsl(${h},${s}%,${Math.max(l - 24, 15)}%)`;
+  return `background:linear-gradient(180deg,${top},${bottom});color:${txt};--pill-edge:${edge};`;
+}
+
+function turnHeader(user){
+  return `<h2 class="center turn">Ходит: <span class="turn-pill" style="${pillStyle(user.id)}">${esc(user.name)}</span></h2>`;
+}
+
+function confetti(n){
+  n = n || 90;
+  const colors = ["#ff5b8d","#ffd23f","#4cd15a","#40c4ff","#b06bff","#ff8a3d","#ff4d4d","#2ee6a8"];
+  for(let i = 0; i < n; i++){
+    const d = document.createElement("div");
+    d.className = "confetti";
+    d.style.left = Math.random() * 100 + "vw";
+    d.style.background = colors[i % colors.length];
+    d.style.width = (6 + Math.random() * 9) + "px";
+    d.style.height = (10 + Math.random() * 12) + "px";
+    d.style.borderRadius = Math.random() < 0.4 ? "50%" : "3px";
+    d.style.animationDuration = (1.6 + Math.random() * 1.7) + "s";
+    d.style.animationDelay = (Math.random() * 0.5) + "s";
+    d.style.opacity = "0.95";
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 4200);
+  }
+}
+
+/* ---------- слайд: форма игроков ---------- */
+function showSetup(){
+  let n = 2;
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Кто играет?</h2>
+      <p class="muted center">Занесите имена игроков — минимум двое</p>
+      <form id="setupForm" class="setup">
+        <div id="fields">
+          <label>Игрок 1<input placeholder="Имя игрока 1" autocomplete="off"></label>
+          <label>Игрок 2<input placeholder="Имя игрока 2" autocomplete="off"></label>
+        </div>
+        <button type="button" id="addPlayer" class="add-btn" title="Добавить игрока">+<span>Добавить игрока</span></button>
+        <div class="btn-row" style="justify-content:flex-start">
+          <button class="btn primary big" type="submit">Играть</button>
+        </div>
+      </form>
+    </section>`;
+
+  qs("#addPlayer").onclick = () => {
+    n++;
+    const label = document.createElement("label");
+    label.innerHTML = `Игрок ${n}<input placeholder="Имя игрока ${n}" autocomplete="off">`;
+    qs("#fields").appendChild(label);
+    qs("#fields").lastElementChild.querySelector("input").focus();
+  };
+
+  qs("#setupForm").onsubmit = async e => {
+    e.preventDefault();
+    const names = Array.from(qs("#fields").querySelectorAll("input"))
+      .map(i => i.value.trim()).filter(Boolean);
+    if(names.length < 2){ toast("Нужно минимум два игрока"); return; }
+    const res = await API.post("/api/v1/users/create", names);
+    if(res.ok && res.data && Array.isArray(res.data.users)){
+      showPlayers(res.data.users);
+    } else {
+      toast("Не удалось создать игроков");
+    }
+  };
+}
+
+/* ---------- слайд: игроки и вишенки ---------- */
+let users = [];
+let cherries = new Set();
+
+function showPlayers(list){
+  users = list;
+  cherries = new Set();
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Выберите вишенок 🍒</h2>
+      <p class="muted center">Щёлкните по пилюле, чтобы отметить вишенку — она исполнит желание</p>
+      <div class="pill-grid" id="pillGrid"></div>
+      <div class="btn-row">
+        <button class="btn primary big" id="makeBtn" disabled>Загадать</button>
+        <button class="btn big" id="randomBtn">Случайно</button>
+      </div>
+    </section>`;
+
+  function renderGrid(){
+    qs("#pillGrid").innerHTML = users.map(u => `
+      <button class="pill" style="${pillStyle(u.id)}" data-id="${u.id}">
+        ${cherries.has(u.id) ? '<span class="cherry-ic">🍒</span>' : ""}
+        <span>${esc(u.name)}</span>
+      </button>`).join("");
+    qs("#makeBtn").disabled = cherries.size === 0;
+  }
+  renderGrid();
+
+  qs("#pillGrid").onclick = e => {
+    const pill = e.target.closest(".pill");
+    if(!pill) return;
+    const id = Number(pill.dataset.id);
+    if(cherries.has(id)) cherries.delete(id); else cherries.add(id);
+    renderGrid();
+  };
+
+  qs("#randomBtn").onclick = openRandomModal;
+
+  // FIX: бэкенд возвращает { users: [...] }, а не { user: {...} }.
+  // Ход получает первый игрок-не-вишенка — та же логика, что в setCherries().
+  qs("#makeBtn").onclick = async () => {
+    const res = await API.post("/api/v1/cherry/set", {"cherries": Array.from(cherries)});
+    if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
+      const turnUser = res.data.users.find(u => !u.isCherry) || res.data.users[0];
+      showExecutor(turnUser);
+    } else {
+      toast("Не удалось назначить вишенок");
+    }
+  };
+
+  function openRandomModal(){
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="modal">
+          <h3 style="margin:0">Сколько вишенок отметить?</h3>
+          <input id="cnt" type="number" min="1" max="${users.length}" value="1">
+          <div class="btn-row" style="margin-top:2px">
+            <button class="btn primary" id="okRnd">Отметить</button>
+            <button class="btn" id="cancelRnd">Отмена</button>
+          </div>
+        </div>
+      </div>`;
+    const close = () => { modalRoot.innerHTML = ""; };
+    qs("#cancelRnd").onclick = close;
+    qs("#ovl").onclick = e => { if(e.target.id === "ovl") close(); };
+    qs("#okRnd").onclick = () => {
+      let n = parseInt(qs("#cnt").value, 10);
+      if(isNaN(n) || n < 1) n = 1;
+      n = Math.min(n, users.length);
+      const shuffled = users.slice().sort(() => Math.random() - 0.5);
+      cherries = new Set(shuffled.slice(0, n).map(u => u.id));
+      close();
+      renderGrid();
+      confetti(50);
+    };
+  }
+}
+
+/* ---------- слайд: исполнитель желания ---------- */
+function showExecutor(user){
+  let byCherry = null;
+  app.innerHTML = `
+    <section class="slide">
+      ${turnHeader(user)}
+      <h3 class="center">Как исполнится желание?</h3>
+      <div class="choice-row">
+        <button type="button" class="choice" data-v="1">
+          <span class="ci">🍒</span>Вишенкой<small>желание делает вишенка</small>
+        </button>
+        <button type="button" class="choice" data-v="0">
+          <span class="ci">🎯</span>На вишенке<small>исполнение направлено на вишенку — например, «дёргать вишенку за ухо 5 раз»</small>
+        </button>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary big" id="selectBtn" disabled>Выбрать</button>
+      </div>
+    </section>`;
+
+  app.querySelectorAll(".choice").forEach(btn => {
+    btn.onclick = () => {
+      byCherry = btn.dataset.v === "1";
+      app.querySelectorAll(".choice").forEach(b => b.classList.toggle("picked", b === btn));
+      qs("#selectBtn").disabled = false;
+    };
+  });
+
+  qs("#selectBtn").onclick = async () => {
+    const res = await API.post("/api/v1/cherry/select", { byCherry });
+    if(res.ok && res.data && res.data.user){
+      showChoiceSlide(res.data.user, "Загадай желание!", null, res.data.wishes || [], "Загадать");
+    } else {
+      toast("Не удалось выбрать способ исполнения");
+    }
+  };
+}
+
+/* ---------- слайд выбора: желания / варианты ---------- */
+function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
+  const items = (wishes || []).map(w => ({ id:w.id, title:w.title }));
+  let selected = null;
+
+  app.innerHTML = `
+    <section class="slide">
+      ${turnHeader(user)}
+      <h3 class="center">${esc(heading)}</h3>
+      <div class="cols">
+        <div class="col-list" id="list"></div>
+        <form id="addForm" class="side-form">
+          <label>Свой вариант<input id="wishInput" autocomplete="off"></label>
+          <div class="error" id="wishErr"></div>
+          <button class="btn green" type="submit">Добавить</button>
+        </form>
+      </div>
+      <div class="big-center" id="bigCenter"></div>
+      <div class="btn-row">
+        <button class="btn primary big" id="makeBtn" disabled>${esc(btnLabel)}</button>
+      </div>
+    </section>`;
+
+  const listEl = qs("#list");
+  const centerEl = qs("#bigCenter");
+  const makeBtn = qs("#makeBtn");
+
+  function renderList(){
+    listEl.innerHTML = items.map(w => `
+      <button type="button" class="row ${selected === w.id ? "selected" : ""}" data-id="${w.id}">${esc(w.title)}</button>
+    `).join("");
+    if(!items.length) listEl.innerHTML = `<p class="muted">Пока пусто — добавьте свой вариант справа</p>`;
+  }
+  renderList();
+
+  function pick(id){
+    if(selected === id){
+      selected = null;
+      centerEl.innerHTML = "";
+      makeBtn.disabled = true;
+      renderList();
+      return;
+    }
+    selected = id;
+    renderList();
+    const item = items.find(w => w.id === id);
+    centerEl.innerHTML = `<div class="wish-big">${esc(item.title)}</div>`;
+    makeBtn.disabled = false;
+    confetti();
+  }
+
+  listEl.onclick = e => {
+    const row = e.target.closest(".row");
+    if(row) pick(Number(row.dataset.id));
+  };
+
+  qs("#addForm").onsubmit = async e => {
+    e.preventDefault();
+    const errEl = qs("#wishErr");
+    errEl.textContent = "";
+    const value = qs("#wishInput").value.trim();
+    if(!value) return;
+    const res = await API.post("/api/v1/wish/create", { parentId, title:value });
+    if(!res.ok){
+      errEl.textContent = (res.data && res.data.message) || "Не удалось добавить вариант";
+      return;
+    }
+    const w = { id:res.data.id, title:res.data.title || value };
+    items.push(w);
+    renderList();
+    pick(w.id);
+    qs("#wishInput").value = "";
+  };
+
+  makeBtn.onclick = async () => {
+    if(selected == null) return;
+    const res = await API.post("/api/v1/wish/make", { id:selected });
+    if(res.ok && res.data){
+      handleMakeResponse(res.data);
+    } else {
+      toast("Не удалось загадать желание");
+    }
+  };
+}
+
+function handleMakeResponse(data){
+  if(data.showConditions){
+    showExecutionSlide(data.user, data.wish);
+  } else {
+    showChoiceSlide(data.user, data.wish.title, data.wish.id, data.wishes || [], "Далее");
+  }
+}
+
+/* ---------- общие функции для слайдов условий ---------- */
+function condRowsHTML(conditions, mode, selectedCondition, assignments){
+  return conditions.map(c => {
+    const isSel = (mode === "general" && selectedCondition === c.id) ||
+                  Object.values(assignments).includes(c.id);
+    return `<button type="button" class="row ${isSel ? "selected" : ""}" data-id="${c.id}">${esc(c.title)}</button>`;
+  }).join("") || `<p class="muted">Условий пока нет — создайте своё справа</p>`;
+}
+
+function splitTableHTML(cherryList, mode, pickedCherry, assignments, condTitle){
+  if(mode !== "split") return "";
+  return `<div class="cond-table">
+    ${cherryList.map(c => `
+      <button type="button" class="cond-row ${pickedCherry === c.id ? "picked" : ""}" data-id="${c.id}">
+        <span class="pill-mini" style="${pillStyle(c.id)}">${esc(c.name)}</span>
+        <span class="cond-val">${assignments[c.id] != null ? esc(condTitle(assignments[c.id])) : "—"}</span>
+      </button>`).join("")}
+  </div>`;
+}
+
+function bindConditionInteractions(root, st){
+  root.querySelector("#condList").onclick = e => {
+    const row = e.target.closest(".row");
+    if(!row) return;
+    const id = Number(row.dataset.id);
+    if(st.mode === "general"){
+      st.selectedCondition = st.selectedCondition === id ? null : id;
+    } else {
+      if(st.pickedCherry == null){ toast("Сначала выберите вишенку в таблице"); return; }
+      st.assignments[st.pickedCherry] = (st.assignments[st.pickedCherry] === id) ? null : id;
+    }
+    st.rerender();
+  };
+  const table = root.querySelector(".cond-table");
+  if(table){
+    table.onclick = e => {
+      const row = e.target.closest(".cond-row");
+      if(!row) return;
+      st.pickedCherry = (st.pickedCherry === Number(row.dataset.id)) ? null : Number(row.dataset.id);
+      st.rerender();
+    };
+  }
+  root.querySelector("#modeBtn").onclick = () => {
+    st.mode = st.mode === "general" ? "split" : "general";
+    st.rerender();
+  };
+  root.querySelector("#skipBtn").onclick = async () => {
+    const res = await API.post(st.endpoint, { conditions:[] });
+    if(res.ok && res.data) st.onDone(res.data);
+    else toast("Ошибка отправки");
+  };
+  root.querySelector("#setBtn").onclick = async () => {
+    if(!st.allFilled()) return;
+    const payload = st.mode === "general"
+      ? (st.selectedCondition != null ? [{ userId:null, conditionId:st.selectedCondition }] : [])
+      : st.cherryList.map(c => ({ userId:c.id, conditionId:st.assignments[c.id] }));
+    const res = await API.post(st.endpoint, { conditions: payload });
+    if(res.ok && res.data) st.onDone(res.data);
+    else toast("Ошибка отправки");
+  };
+}
+
+function bindForms(root, forms){
+  root.querySelectorAll("form.stack").forEach(form => {
+    const f = forms[Number(form.dataset.fi)];
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const errEl = form.querySelector(".error");
+      errEl.textContent = "";
+      const value = form.querySelector("input").value.trim();
+      if(!value) return;
+      await f.submit(value, errEl);
+    };
+  });
+}
+
+/* ---------- слайд условий исполнения ---------- */
+async function showExecutionSlide(user, wish){
+  const res = await API.get("/api/v1/wish/conditions/list?wishId=" + wish.id);
+  if(!res.ok || !res.data){ toast("Не удалось загрузить условия"); return; }
+  const conditions = res.data.conditions || [];
+  const cherryList = res.data.cherries || [];
+
+  const st = { mode:"general", assignments:{}, selectedCondition:null, pickedCherry:null };
+  const condTitle = id => {
+    const c = conditions.find(x => x.id === id);
+    return c ? c.title : "";
+  };
+  const allFilled = () => st.mode !== "split" || cherryList.every(c => st.assignments[c.id] != null);
+
+  function render(){
+    app.innerHTML = `
+      <section class="slide">
+        ${turnHeader(user)}
+        <h3 class="center">Создать дополнительный вопрос или условия</h3>
+        <div class="cols">
+          <div class="col-list" id="condList">${condRowsHTML(conditions, st.mode, st.selectedCondition, st.assignments)}</div>
+          <div class="side-form">
+            <form class="stack" data-fi="0">
+              <label>Дополнительный вопрос<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Создать</button>
+            </form>
+            <form class="stack" data-fi="1">
+              <label>Условие<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Задать</button>
+            </form>
+          </div>
+        </div>
+        <div class="mid">
+          <h3 class="center">Условие исполнения</h3>
+          <p class="muted center">Пропустите ход если не требуется</p>
+          <div class="center">
+            <button class="btn" id="modeBtn">${st.mode === "general" ? "Разделить условия" : "Общее условие"}</button>
+          </div>
+          ${splitTableHTML(cherryList, st.mode, st.pickedCherry, st.assignments, condTitle)}
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="skipBtn">Пропустить</button>
+          <button class="btn primary big" id="setBtn" ${allFilled() ? "" : "disabled"}>Задать</button>
+        </div>
+      </section>`;
+
+    bindConditionInteractions(app, {
+      ...st,
+      get mode(){ return st.mode; }, set mode(v){ st.mode = v; },
+      get assignments(){ return st.assignments; },
+      get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
+      get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
+      cherryList, endpoint:"/api/v1/wish/condition/set",
+      allFilled,
+      rerender: render,
+      onDone: data => showFinalSlide(data)
+    });
+
+    bindForms(app, [
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/wish/add", { parentId:wish.id, title:value });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить вопрос";
+            return;
+          }
+          showChoiceSlide(r.data.user, r.data.wish.title, r.data.wish.id, r.data.wishes || [], "Далее");
+        }
+      },
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/condition/create", { title:value, trigger:true });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
+            return;
+          }
+          conditions.push(r.data);
+          if(st.mode === "general") st.selectedCondition = r.data.id;
+          else if(st.pickedCherry != null) st.assignments[st.pickedCherry] = r.data.id;
+          render();
+          confetti(40);
+        }
+      }
+    ]);
+  }
+
+  render();
+}
+
+/* ---------- финальный слайд: условие завершения ---------- */
+function showFinalSlide(data){
+  const user = data.user;
+  const triggerConditions = data.triggerConditions || [];
+  const cherryList = data.cherries || [];
+  const conditions = data.conditions || [];
+
+  const st = { mode:"general", assignments:{}, selectedCondition:null, pickedCherry:null };
+  const condTitle = id => {
+    const c = conditions.find(x => x.id === id);
+    return c ? c.title : "";
+  };
+  const allFilled = () => st.mode !== "split" || cherryList.every(c => st.assignments[c.id] != null);
+
+  function render(){
+    const tcBlock = triggerConditions.length ? `
+      <div class="cond-final">
+        <b>Желание исполнится если:</b>
+        ${triggerConditions.map(t => `<div>Для ${esc(t.userName)} ${esc(t.title)}</div>`).join("")}
+      </div>` : "";
+
+    app.innerHTML = `
+      <section class="slide">
+        ${turnHeader(user)}
+        ${tcBlock}
+        <div class="cols">
+          <div class="col-list" id="condList">${condRowsHTML(conditions, st.mode, st.selectedCondition, st.assignments)}</div>
+          <div class="side-form">
+            <form class="stack" data-fi="0">
+              <label>Добавить условие завершения<input autocomplete="off"></label>
+              <div class="error"></div>
+              <button class="btn green" type="submit">Добавить</button>
+            </form>
+          </div>
+        </div>
+        <div class="mid">
+          <h3 class="center">Условие завершения</h3>
+          <p class="muted center">Пропустите ход если не требуется</p>
+          <div class="center">
+            <button class="btn" id="modeBtn">${st.mode === "general" ? "Разделить условия" : "Общее условие"}</button>
+          </div>
+          ${splitTableHTML(cherryList, st.mode, st.pickedCherry, st.assignments, condTitle)}
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="skipBtn">Пропустить</button>
+          <button class="btn primary big" id="setBtn" ${allFilled() ? "" : "disabled"}>Готово</button>
+        </div>
+      </section>`;
+
+    bindConditionInteractions(app, {
+      get mode(){ return st.mode; }, set mode(v){ st.mode = v; },
+      get assignments(){ return st.assignments; },
+      get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
+      get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
+      cherryList, endpoint:"/api/v1/wish/complete",
+      allFilled,
+      rerender: render,
+      onDone: data => showResult(data)
+    });
+
+    bindForms(app, [
+      {
+        submit: async (value, errEl) => {
+          const r = await API.post("/api/v1/condition/create", { title:value, trigger:false });
+          if(!r.ok){
+            errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
+            return;
+          }
+          conditions.push(r.data);
+          if(st.mode === "general") st.selectedCondition = r.data.id;
+          else if(st.pickedCherry != null) st.assignments[st.pickedCherry] = r.data.id;
+          render();
+          confetti(40);
+        }
+      }
+    ]);
+  }
+
+  render();
+}
+
+/* ---------- слайд событий и действий ---------- */
+function showResult(data){
+  const conds = data.conditions || [];
+  const acts = data.actions || [];
+  if(conds.length) showEvents(conds, acts);
+  else if(acts.length) showActions(acts);
+  else showEnd();
+}
+
+function showEvents(conds, acts){
+  let viewing = null;
+  function render(){
+    if(viewing == null){
+      app.innerHTML = `
+        <section class="slide">
+          <h2 class="center">События! 🎲</h2>
+          <p class="muted center">Нажмите на пилюлю, чтобы увидеть действие</p>
+          <div class="pill-grid">
+            ${conds.map((c, i) => `
+              <button class="pill" style="${pillStyle(c.user.id)}" data-i="${i}">${esc(c.condition.title)}</button>`).join("")}
+          </div>
+          ${acts.length ? `<div class="btn-row"><button class="btn primary big" id="nextBtn">Дальше</button></div>` : ""}
+        </section>`;
+      app.querySelectorAll(".pill").forEach(p => {
+        p.onclick = () => { viewing = Number(p.dataset.i); render(); };
+      });
+      const nb = qs("#nextBtn");
+      if(nb) nb.onclick = () => showActions(acts);
+    } else {
+      const c = conds[viewing];
+      app.innerHTML = `
+        <section class="slide">
+          <div class="big-center" style="min-height:180px">
+            <div class="wish-big">${esc(c.user.name)}: ${esc(c.action)}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary big" id="backBtn">Готово</button>
+          </div>
+        </section>`;
+      qs("#backBtn").onclick = () => { viewing = null; render(); };
+    }
+  }
+  render();
+}
+
+function showActions(acts){
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Действия! 🎉</h2>
+      <ul class="actions">
+        ${acts.map(a => `
+          <li><span class="pill-mini" style="${pillStyle(a.user.id)}">${esc(a.user.name)}</span> ${esc(a.action)}</li>`).join("")}
+      </ul>
+      <p class="muted center">Игра началась — вишенки следят за условиями завершения, остальные за исполнением</p>
+    </section>`;
+}
+
+function showEnd(){
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Готово! 🎉</h2>
+      <p class="center muted">Желание загадано, условий нет — приятной игры!</p>
+    </section>`;
+}
+
+/* ---------- рестарт ---------- */
+document.getElementById("restartBtn").onclick = async () => {
+  const res = await API.get("/api/v1/restart");
+  if(res.status === 201) location.reload();
+  else toast("Не удалось начать новую игру");
+};
+
+/* ---------- старт ---------- */
+(async function init(){
+  const res = await API.get("/api/v1/cherry/get");
+  if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
+    showPlayers(res.data.users);
+  } else {
+    showSetup();
+  }
+})();
+</script>
+</body>
+</html>
