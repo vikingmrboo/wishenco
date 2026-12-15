@@ -150,14 +150,14 @@ class WishController extends Controller
     /**
      * POST /api/v1/wish/condition/set
      * Тело: {"conditions": [{"userId": 5, "conditionId": 10}, {"userId": null, "conditionId": 10}]}
-     * userId = null — общее условие; {"conditions": []} — ход без условия.
+     * userId = null — общее условие; {"conditions": []} — ход без условия (валидно).
      * Условия партии хранятся в кэше. Ответ переводит игру к условию завершения,
      * в каталоге conditions — только условия завершения (trigger = false).
      */
     public function setCondition(Request $request): JsonResponse
     {
-        $data = $this->validateConditions($request);
-        if ($data === null) {
+        $conditions = $this->validateConditions($request);
+        if ($conditions === null) {
             return response()->json([
                 'message' => 'Некорректный список условий',
             ], 400);
@@ -172,7 +172,7 @@ class WishController extends Controller
         $rows = [];
         $triggerConditions = [];
 
-        foreach ($data['conditions'] as $row) {
+        foreach ($conditions as $row) {
             if (empty($row['conditionId'])) {
                 continue;
             }
@@ -221,15 +221,20 @@ class WishController extends Controller
 
     /**
      * POST /api/v1/wish/complete
-     * Тело такое же, как у /wish/condition/set. Условия завершения запоминаются
-     * в кэше, затем возвращается итог партии. События (conditions) собираются
+     * Тело такое же, как у /wish/condition/set; {"conditions": []} валидно —
+     * значит, условий завершения нет. Условия завершения запоминаются в кэше,
+     * затем возвращается итог партии. События (conditions) собираются
      * ТОЛЬКО из исполнительных условий партии (trigger = true), сохранённых
      * в /wish/condition/set — присланное тело на события не влияет.
+     *
+     * Условие выхода (trigger = false): если в присланном списке есть строка
+     * с userId = null — оно общее и отдаётся одним блоком в поле finishGeneral,
+     * без повтора по игрокам. Разделённые условия собираются только по вишенкам.
      */
     public function complete(Request $request): JsonResponse
     {
-        $data = $this->validateConditions($request);
-        if ($data === null) {
+        $finishRows = $this->validateConditions($request);
+        if ($finishRows === null) {
             return response()->json([
                 'message' => 'Некорректный список условий',
             ], 400);
@@ -243,18 +248,6 @@ class WishController extends Controller
         }
 
         // Условия завершения — только в кэш, на события не влияют.
-        $finishRows = [];
-        foreach ($data['conditions'] as $row) {
-            if (empty($row['conditionId'])) {
-                continue;
-            }
-            $finishRows[] = [
-                'userId'      => isset($row['userId']) && $row['userId'] !== null
-                    ? (int) $row['userId'] : null,
-                'conditionId' => (int) $row['conditionId'],
-            ];
-        }
-
         $state['conditions']['finish'] = $finishRows;
         $state['stage'] = 'done';
         GameService::putState($state);
@@ -268,8 +261,7 @@ class WishController extends Controller
             ->get()
             ->keyBy('id');
 
-        // Условия выхода (trigger = false): одним запросом к базе, чтобы
-        // каждый игрок получил своё условие — персональное или общее.
+        // Условия выхода (trigger = false): одним запросом к базе.
         $finishConditions = Condition::query()
             ->whereIn('id', collect($finishRows)->pluck('conditionId')->unique()->all())
             ->where('trigger', false)
@@ -327,32 +319,51 @@ class WishController extends Controller
             ];
         }
 
-        // Полный список условий выхода для всех игроков.
+        // Общее условие выхода: есть строка с userId = null — одно общее условие,
+        // в finishes по игрокам его не повторяем (в том числе не-вишенкам).
+        $generalRow = collect($finishRows)->first(fn (array $r) => $r['userId'] === null);
+        $finishGeneral = null;
+        if ($generalRow) {
+            $condition = $finishConditions[$generalRow['conditionId']] ?? null;
+            if ($condition && !$condition->trigger) {
+                $finishGeneral = GameService::conditionShape($condition);
+            }
+        }
+
+        // Разделённые условия выхода — только для вишенок.
         $finishes = [];
-        foreach (GameService::getUsers() as $user) {
-            $condition = $finishFor((int) $user['id']);
-            if ($condition) {
-                $finishes[] = [
-                    'user'      => GameService::userShape($user),
-                    'condition' => GameService::conditionShape($condition),
-                ];
+        if ($finishGeneral === null) {
+            foreach (GameService::cherries() as $cherry) {
+                $condition = $finishFor((int) $cherry['id']);
+                if ($condition) {
+                    $finishes[] = [
+                        'user'      => GameService::userShape($cherry),
+                        'condition' => GameService::conditionShape($condition),
+                    ];
+                }
             }
         }
 
         return response()->json([
-            // byCherry = false — фронт добавляет к действию префикс «На вишенке».
-            'byCherry'   => $state['byCherry'],
-            'conditions' => $conditions,
-            'actions'    => $actions,
-            'finishes'   => $finishes,
+            // byCherry = false — бэкенд сам добавил префикс «На вишенке» к действию.
+            'byCherry'      => $state['byCherry'],
+            'conditions'    => $conditions,
+            'actions'       => $actions,
+            'finishes'      => $finishes,
+            // Общее условие выхода одним блоком или null.
+            'finishGeneral' => $finishGeneral,
         ]);
     }
 
-    /** Валидация тела условия: [{"userId": 5, "conditionId": 10}, ...] */
+    /**
+     * Валидация тела условия: [{"userId": 5, "conditionId": 10}, ...].
+     * Пустой массив — валидный ход без условий, поэтому 'present', а не 'required':
+     * 'required' в Laravel падает на пустом массиве и ломал пропуск хода (HTTP 400).
+     */
     private function validateConditions(Request $request): ?array
     {
         $validator = Validator::make($request->all(), [
-            'conditions' => ['required', 'array'],
+            'conditions' => ['present', 'array'],
             'conditions.*.userId' => ['nullable', 'integer'],
             'conditions.*.conditionId' => ['nullable', 'integer', 'exists:conditions,id'],
         ]);
@@ -370,9 +381,14 @@ class WishController extends Controller
             }
         }
 
-        return $request->validate([
-            'conditions' => ['required', 'array'],
-        ]);
+        return collect($request->input('conditions', []))
+            ->map(fn ($row) => [
+                'userId'      => isset($row['userId']) && $row['userId'] !== null
+                    ? (int) $row['userId'] : null,
+                'conditionId' => isset($row['conditionId']) && $row['conditionId'] !== null
+                    ? (int) $row['conditionId'] : null,
+            ])
+            ->all();
     }
 
     /** Сборка ответа для слайдов желаний/вариантов/условий. */
