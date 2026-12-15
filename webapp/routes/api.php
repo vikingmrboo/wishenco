@@ -25,5 +25,9 @@ Route::prefix('v1')->group(function () {
     Route::post('/wish/condition/set', [WishController::class, 'setCondition']);
     Route::post('/wish/complete', [WishController::class, 'complete']);
 
+    Route::get('/wish/saved', [WishController::class, 'savedList']);
+    Route::delete('/wish/saved/{id}', [WishController::class, 'savedDelete'])
+        ->where(['id' => '[a-f0-9]+']);
+
     Route::post('/condition/create', [ConditionController::class, 'create']);
 });

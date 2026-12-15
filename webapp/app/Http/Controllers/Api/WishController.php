@@ -319,6 +319,24 @@ class WishController extends Controller
             ];
         }
 
+        // Галочка «сохранить события» с экрана условия исполнения: события
+        // уходят в кэш — туда же, где живёт набор игроков. Условие выхода
+        // к этому моменту уже известно, сохраняем вместе с ним. База не
+        // используется: пилюли живут только в сессии кэша.
+        if ($request->boolean('saveEvents') && $conditions) {
+            GameService::saveEvents(array_map(
+                fn (array $c) => [
+                    'user'      => ['id' => $c['user']['id'], 'name' => $c['user']['name']],
+                    'condition' => ['id' => $c['condition']['id'], 'title' => $c['condition']['title']],
+                    'action'    => $c['action'],
+                    'finish'    => $c['finish']
+                        ? ['id' => $c['finish']['id'], 'title' => $c['finish']['title']]
+                        : null,
+                ],
+                $conditions
+            ));
+        }
+
         // Общее условие выхода: есть строка с userId = null — одно общее условие,
         // в finishes по игрокам его не повторяем (в том числе не-вишенкам).
         $generalRow = collect($finishRows)->first(fn (array $r) => $r['userId'] === null);
@@ -352,7 +370,30 @@ class WishController extends Controller
             'finishes'      => $finishes,
             // Общее условие выхода одним блоком или null.
             'finishGeneral' => $finishGeneral,
+            // Доска целиком: пилюли этой партии + сохранённые из прошлых игр.
+            'saved'         => GameService::savedEvents(),
         ]);
+    }
+
+    /**
+     * GET /api/v1/wish/saved
+     * Пилюли сохранённых событий из кэша — живут вместе с набором игроков,
+     * из сессии в сессию не переносятся.
+     */
+    public function savedList(): JsonResponse
+    {
+        return response()->json(['saved' => GameService::savedEvents()]);
+    }
+
+    /**
+     * DELETE /api/v1/wish/saved/{id}
+     * Удаляет сохранённую пилюлю с доски. Нет такой пилюли — HTTP 404.
+     */
+    public function savedDelete(string $id): JsonResponse
+    {
+        $deleted = GameService::deleteSavedEvent($id);
+
+        return response()->json([], $deleted ? 200 : 404);
     }
 
     /**

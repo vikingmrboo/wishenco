@@ -10,16 +10,19 @@ use Illuminate\Support\Facades\Cache;
  * Игровая сессия живёт в кэше (Redis, см. CACHE_STORE=redis),
  * а шаблоны желаний и условий — в базе: они сохраняются между партиями.
  *
- * В кэше лежат два ключа:
+ * В кэше лежат три ключа:
  *   wishenco:users — игроки (имя, вишенка);
- *   wishenco:state — стадия, ход, выбранное дерево, ответы, условия партии.
- * TTL продлевается при каждой записи, брошенная партия сама исчезает,
- * а restart() стирает кэш: игроки, ход и выборы не переносятся в новую партию.
+ *   wishenco:state — стадия, ход, выбранное дерево, ответы, условия партии;
+ *   wishenco:saved — пилюли сохранённых событий (см. saveEvents()).
+ * TTL продлевается при каждой записи, брошенная партия сама исчезает.
+ * restart() стирает игроков, ход и выборы, но сохраняет пилюли: они переходят
+ * от игры к игре, пока жива сессия кэша, — отдельной базы у них нет.
  */
 class GameService
 {
     private const USERS_KEY = 'wishenco:users';
     private const STATE_KEY = 'wishenco:state';
+    private const SAVED_KEY = 'wishenco:saved';
     private const TTL_MINUTES = 240;
 
     // ------------------------------------------------------------------
@@ -62,14 +65,96 @@ class GameService
         ];
     }
 
+    // ------------------------------------------------------------------
+    //  Сохранённые события — пилюли на доске
+    //  Хранятся в кэше так же, как набор игроков: той же записью, с тем же
+    //  TTL. Отдельной базы нет, из сессии в сессию пилюли не переносятся.
+    //  Новая партия (restart) их сохраняет.
+    // ------------------------------------------------------------------
+
+    public static function savedEvents(): array
+    {
+        return Cache::get(self::SAVED_KEY, []);
+    }
+
+    private static function putSaved(array $saved): void
+    {
+        Cache::put(self::SAVED_KEY, $saved, now()->addMinutes(self::TTL_MINUTES));
+    }
+
+    /**
+     * Добавляет события на доску сохранённых пилюль. Дубликаты не плодятся:
+     * та же вишенка с тем же условием, действием и условием выхода
+     * во второй раз не сохранится.
+     */
+    public static function saveEvents(array $events): void
+    {
+        if (!$events) {
+            return;
+        }
+
+        $saved = self::savedEvents();
+        $seen  = [];
+
+        foreach ($saved as $existing) {
+            $seen[self::savedKey($existing)] = true;
+        }
+
+        foreach ($events as $event) {
+            $key = self::savedKey($event);
+            if (isset($seen[$key])) {
+                continue;
+            }
+
+            $seen[$key] = true;
+            $saved[] = $event + ['id' => bin2hex(random_bytes(8))];
+        }
+
+        self::putSaved($saved);
+    }
+
+    /** Ключ дедупликации: вишенка + условие + действие + условие выхода. */
+    private static function savedKey(array $event): string
+    {
+        return implode('|', [
+            (string) ($event['user']['id'] ?? ''),
+            (string) ($event['condition']['id'] ?? ''),
+            (string) ($event['action'] ?? ''),
+            (string) ($event['finish']['title'] ?? ''),
+        ]);
+    }
+
+    /** Удаляет пилюлю по id. Возвращает false, если такой пилюли нет. */
+    public static function deleteSavedEvent(string $id): bool
+    {
+        $saved = self::savedEvents();
+        $kept  = array_values(array_filter(
+            $saved,
+            fn (array $event) => (string) ($event['id'] ?? '') !== $id
+        ));
+
+        if (count($kept) === count($saved)) {
+            return false;
+        }
+
+        self::putSaved($kept);
+
+        return true;
+    }
+
     /**
      * Полный сброс партии: чистится только кэш.
-     * Шаблоны желаний и условий остаются в базе.
+     * Шаблоны желаний и условий остаются в базе, сохранённые пилюли — в кэше:
+     * они переходят от игры к игре, TTL продлевается.
      */
     public static function restart(): void
     {
         Cache::forget(self::USERS_KEY);
         Cache::forget(self::STATE_KEY);
+
+        if (($saved = Cache::get(self::SAVED_KEY)) !== null) {
+            Cache::put(self::SAVED_KEY, $saved, now()->addMinutes(self::TTL_MINUTES));
+        }
     }
 
     // ------------------------------------------------------------------

@@ -30,6 +30,16 @@ const API = {
       toast("Ошибка сети");
       return { ok:false, status:0, data:null };
     }
+  },
+  async del(url){
+    try{
+      const r = await fetch(url, { method:"DELETE" });
+      let d = null; try{ d = await r.json(); }catch(e){}
+      return { ok:r.ok, status:r.status, data:d };
+    }catch(e){
+      toast("Ошибка сети");
+      return { ok:false, status:0, data:null };
+    }
   }
 };
 
@@ -144,6 +154,7 @@ function showPlayers(list){
       <h2 class="center">Выберите вишенок 🍒</h2>
       <p class="muted center">Щёлкните по пилюле, чтобы отметить вишенку — она исполнит желание</p>
       <div class="pill-grid" id="pillGrid"></div>
+      <div id="savedHost"></div>
       <div class="btn-row">
         <button class="btn primary big" id="makeBtn" disabled>Загадать</button>
         <button class="btn big" id="randomBtn">Случайно</button>
@@ -169,6 +180,17 @@ function showPlayers(list){
   };
 
   qs("#randomBtn").onclick = openRandomModal;
+
+  // Сохранённые пилюли прошлых игр — видны сразу, до первого хода
+  const renderSavedHost = async () => {
+    await loadSaved();
+    const host = qs("#savedHost");
+    if(host){
+      host.innerHTML = savedBlockHTML(savedPills);
+      bindSavedBlock(host, savedPills, renderSavedHost);
+    }
+  };
+  renderSavedHost();
 
   // FIX: бэкенд возвращает { users: [...] }, а не { user: {...} }.
   // Ход получает первый игрок-не-вишенка — та же логика, что в setCherries().
@@ -387,19 +409,24 @@ function bindConditionInteractions(root, st){
     st.mode = st.mode === "general" ? "split" : "general";
     st.rerender();
   };
-  root.querySelector("#skipBtn").onclick = async () => {
-    const res = await API.post(st.endpoint, { conditions:[] });
-    if(res.ok && res.data) st.onDone(res.data);
-    else toast("Ошибка отправки");
+  // На /wish/complete уходит и флаг галочки «сохранить события»:
+  // без него бэкенд не сохраняет пилюли на доску.
+  const sendConditions = async payload => {
+    const body = { conditions: payload };
+    if(st.endpoint === "/api/v1/wish/complete") body.saveEvents = saveEventsFlag;
+    const res = await API.post(st.endpoint, body);
+    if(res.ok && res.data){
+      if(st.endpoint === "/api/v1/wish/complete") saveEventsFlag = false;
+      st.onDone(res.data);
+    } else toast("Ошибка отправки");
   };
-  root.querySelector("#setBtn").onclick = async () => {
+  root.querySelector("#skipBtn").onclick = () => sendConditions([]);
+  root.querySelector("#setBtn").onclick = () => {
     if(!st.allFilled()) return;
     const payload = st.mode === "general"
       ? (st.selectedCondition != null ? [{ userId:null, conditionId:st.selectedCondition }] : [])
       : st.cherryList.map(c => ({ userId:c.id, conditionId:st.assignments[c.id] }));
-    const res = await API.post(st.endpoint, { conditions: payload });
-    if(res.ok && res.data) st.onDone(res.data);
-    else toast("Ошибка отправки");
+    sendConditions(payload);
   };
 }
 
@@ -415,6 +442,95 @@ function bindForms(root, forms){
       await f.submit(value, errEl);
     };
   });
+}
+
+/* Галочка «сохранить события» на экране условия исполнения: живёт до
+   отправки /wish/complete — там события уходят в кэш и остаются на доске. */
+let saveEventsFlag = false;
+
+/* ---------- доска сохранённых пилюль ----------
+   Пилюли прошлых игр лежат в кэше (wishenco:saved) и приходят с бэкенда:
+   их рисуют на слайде вишенок, на доске событий, на «Действиях» и в «Готово!». */
+let savedPills = [];
+
+async function loadSaved(){
+  const res = await API.get("/api/v1/wish/saved");
+  if(res.ok && res.data && Array.isArray(res.data.saved)) savedPills = res.data.saved;
+  return savedPills;
+}
+
+// Совпадающие с пилюлями текущей партии не показываем второй раз.
+const savedKeyOf = s => [
+  s.user && s.user.id,
+  s.condition && s.condition.id,
+  s.action || "",
+  (s.finish && s.finish.title) || ""
+].join("|");
+
+function freshSaved(current){
+  if(!current || !current.length) return savedPills;
+  const cur = new Set(current.map(savedKeyOf));
+  return savedPills.filter(s => !cur.has(savedKeyOf(s)));
+}
+
+function savedBlockHTML(list){
+  if(!list.length) return "";
+  return `
+    <h3 class="center">Сохранённые события 📌</h3>
+    <div class="pill-grid">
+      ${list.map((s, i) => `
+        <button type="button" class="pill saved-pill" style="${pillStyle(s.user.id)}" data-si="${i}">
+          <span class="pin">📌</span><span>${esc(s.condition.title)}</span>
+          <span class="pill-del" data-sd="${i}" title="Удалить пилюлю">×</span>
+        </button>`).join("")}
+    </div>`;
+}
+
+async function deleteSaved(pill, rerender){
+  const res = await API.del("/api/v1/wish/saved/" + pill.id);
+  if(res.ok || res.status === 404){
+    savedPills = savedPills.filter(s => s.id !== pill.id);
+    toast("Пилюля удалена");
+  } else {
+    toast("Не удалось удалить пилюлю");
+  }
+  if(rerender) rerender();
+}
+
+function bindSavedBlock(root, list, rerender){
+  root.querySelectorAll(".saved-pill").forEach(p => {
+    p.onclick = e => {
+      const del = e.target.closest(".pill-del");
+      if(del){ e.stopPropagation(); deleteSaved(list[Number(del.dataset.sd)], rerender); return; }
+      showSavedDetail(list[Number(p.dataset.si)], rerender);
+    };
+  });
+}
+
+function showSavedDetail(pill, rerender){
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="modal">
+        <h3 class="center">Сохранённая пилюля 📌</h3>
+        <div class="big-center"><div class="wish-big">${esc(pill.user.name)}: ${esc(pill.action)}</div></div>
+        ${pill.finish ? `
+          <div class="cond-final">
+            <b>Условие выхода:</b>
+            <div>${esc(pill.finish.title)}</div>
+          </div>` : ""}
+        <div class="btn-row">
+          <button class="btn" id="delSaved">Удалить пилюлю</button>
+          <button class="btn primary" id="closeSaved">Назад</button>
+        </div>
+      </div>
+    </div>`;
+  const close = () => { modalRoot.innerHTML = ""; };
+  qs("#closeSaved").onclick = close;
+  qs("#ovl").onclick = e => { if(e.target.id === "ovl") close(); };
+  qs("#delSaved").onclick = async () => {
+    close();
+    await deleteSaved(pill, rerender);
+  };
 }
 
 /* ---------- слайд условий исполнения ---------- */
@@ -460,6 +576,7 @@ async function showExecutionSlide(user, wish){
           ${splitTableHTML(cherryList, st.mode, st.pickedCherry, st.assignments, condTitle)}
         </div>
         <div class="btn-row">
+          <label class="save-check"><input type="checkbox" id="saveCheck" ${saveEventsFlag ? "checked" : ""}> Сохранить события на доске — останутся и в следующих играх</label>
           <button class="btn" id="skipBtn">Пропустить</button>
           <button class="btn primary big" id="setBtn" ${allFilled() ? "" : "disabled"}>Задать</button>
         </div>
@@ -503,6 +620,8 @@ async function showExecutionSlide(user, wish){
         }
       }
     ]);
+
+    qs("#saveCheck").onchange = e => { saveEventsFlag = e.target.checked; };
   }
 
   render();
@@ -591,6 +710,7 @@ function showFinalSlide(data){
 
 /* ---------- слайд событий и действий ---------- */
 function showResult(data){
+  if(Array.isArray(data.saved)) savedPills = data.saved;
   const conds = data.conditions || [];
   const acts = data.actions || [];
   const fins = data.finishes || [];
@@ -601,8 +721,9 @@ function showResult(data){
 }
 
 function showEvents(conds, generalFin){
-  let viewing = null;
+  let viewing = null; // null | { type:"cur"|"saved", i }
   function render(){
+    const savedList = freshSaved(conds);
     if(viewing == null){
       app.innerHTML = `
         <section class="slide">
@@ -610,14 +731,16 @@ function showEvents(conds, generalFin){
           <p class="muted center">Нажмите на пилюлю, чтобы увидеть действие</p>
           <div class="pill-grid">
             ${conds.map((c, i) => `
-              <button class="pill" style="${pillStyle(c.user.id)}" data-i="${i}">${esc(c.condition.title)}</button>`).join("")}
+              <button type="button" class="pill" style="${pillStyle(c.user.id)}" data-i="${i}">${esc(c.condition.title)}</button>`).join("")}
           </div>
+          ${savedBlockHTML(savedList)}
         </section>`;
-      app.querySelectorAll(".pill").forEach(p => {
-        p.onclick = () => { viewing = Number(p.dataset.i); render(); };
+      app.querySelectorAll(".pill:not(.saved-pill)").forEach(p => {
+        p.onclick = () => { viewing = { type:"cur", i:Number(p.dataset.i) }; render(); };
       });
-    } else {
-      const c = conds[viewing];
+      bindSavedBlock(app, savedList, render);
+    } else if(viewing.type === "cur"){
+      const c = conds[viewing.i];
       const fin = c.finish || generalFin;
       app.innerHTML = `
         <section class="slide">
@@ -634,13 +757,37 @@ function showEvents(conds, generalFin){
           </div>
         </section>`;
       qs("#backBtn").onclick = () => { viewing = null; render(); };
+    } else {
+      const s = savedList[viewing.i];
+      if(!s){ viewing = null; render(); return; }
+      app.innerHTML = `
+        <section class="slide">
+          <div class="big-center" style="min-height:180px">
+            <div class="wish-big">📌 ${esc(s.user.name)}: ${esc(s.action)}</div>
+          </div>
+          ${s.finish ? `
+          <div class="cond-final">
+            <b>Условие выхода:</b>
+            <div>${esc(s.finish.title)}</div>
+          </div>` : ""}
+          <div class="btn-row">
+            <button class="btn" id="delSavedBtn">Удалить пилюлю</button>
+            <button class="btn primary big" id="backBtn">Готово</button>
+          </div>
+        </section>`;
+      qs("#backBtn").onclick = () => { viewing = null; render(); };
+      qs("#delSavedBtn").onclick = async () => {
+        await deleteSaved(s, null);
+        viewing = null; render();
+      };
     }
   }
   render();
 }
 
 function showActions(acts, fins, generalFin){
-  app.innerHTML = `
+  function render(){
+    app.innerHTML = `
     <section class="slide">
       <h2 class="center">Действия! 🎉</h2>
       <ul class="actions">
@@ -658,7 +805,19 @@ function showActions(acts, fins, generalFin){
             <div><span class="pill-mini" style="${pillStyle(f.user.id)}">${esc(f.user.name)}</span> ${esc(f.condition.title)}</div>`).join("")}
         </div>` : ""}
       <p class="muted center">Игра началась — вишенки следят за условиями выхода, остальные за исполнением</p>
+      <div id="savedHost"></div>
     </section>`;
+    const renderSavedHost = async () => {
+      await loadSaved();
+      const host = qs("#savedHost");
+      if(host){
+        host.innerHTML = savedBlockHTML(savedPills);
+        bindSavedBlock(host, savedPills, render);
+      }
+    };
+    renderSavedHost();
+  }
+  render();
 }
 
 function showEnd(){
@@ -666,7 +825,17 @@ function showEnd(){
     <section class="slide">
       <h2 class="center">Готово! 🎉</h2>
       <p class="center muted">Желание загадано, условий нет — приятной игры!</p>
+      <div id="savedHost"></div>
     </section>`;
+  const renderSavedHost = async () => {
+    await loadSaved();
+    const host = qs("#savedHost");
+    if(host){
+      host.innerHTML = savedBlockHTML(savedPills);
+      bindSavedBlock(host, savedPills, renderSavedHost);
+    }
+  };
+  renderSavedHost();
 }
 
 /* ---------- рестарт ---------- */
