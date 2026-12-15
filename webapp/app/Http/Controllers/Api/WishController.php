@@ -268,12 +268,41 @@ class WishController extends Controller
             ->get()
             ->keyBy('id');
 
+        // Условия выхода (trigger = false): одним запросом к базе, чтобы
+        // каждый игрок получил своё условие — персональное или общее.
+        $finishConditions = Condition::query()
+            ->whereIn('id', collect($finishRows)->pluck('conditionId')->unique()->all())
+            ->where('trigger', false)
+            ->get()
+            ->keyBy('id');
+
+        /** Условие выхода игрока: персональное (по userId) или общее (userId = null). */
+        $finishFor = function (int $userId) use ($finishRows, $finishConditions): ?Condition {
+            $row = collect($finishRows)->firstWhere('userId', $userId)
+                ?? collect($finishRows)->firstWhere('userId', null);
+            if (!$row) {
+                return null;
+            }
+
+            $condition = $finishConditions[$row['conditionId']] ?? null;
+
+            return $condition && !$condition->trigger ? $condition : null;
+        };
+
         $action = $this->actionTitle($root);
+        // byCherry = false — исполнение направлено на вишенку: префикс добавляет
+        // бэкенд, чтобы действие приходило одинаковым в условиях и в действиях.
+        if ($state['byCherry'] === false) {
+            $action = 'На вишенке ' . $action;
+        }
 
         $conditions = [];
         $actions = [];
 
         foreach (GameService::cherries() as $cherry) {
+            $finish      = $finishFor((int) $cherry['id']);
+            $finishShape = $finish ? GameService::conditionShape($finish) : null;
+
             $row = collect($execRows)->firstWhere('userId', (int) $cherry['id'])
                 ?? collect($execRows)->firstWhere('userId', null);
 
@@ -286,6 +315,7 @@ class WishController extends Controller
                         'user'      => $cherry,
                         'condition' => GameService::conditionShape($condition),
                         'action'    => $action,
+                        'finish'    => $finishShape,
                     ];
                 }
             }
@@ -293,12 +323,28 @@ class WishController extends Controller
             $actions[] = [
                 'user'   => $cherry,
                 'action' => $action,
+                'finish' => $finishShape,
             ];
         }
 
+        // Полный список условий выхода для всех игроков.
+        $finishes = [];
+        foreach (GameService::getUsers() as $user) {
+            $condition = $finishFor((int) $user['id']);
+            if ($condition) {
+                $finishes[] = [
+                    'user'      => GameService::userShape($user),
+                    'condition' => GameService::conditionShape($condition),
+                ];
+            }
+        }
+
         return response()->json([
+            // byCherry = false — фронт добавляет к действию префикс «На вишенке».
+            'byCherry'   => $state['byCherry'],
             'conditions' => $conditions,
             'actions'    => $actions,
+            'finishes'   => $finishes,
         ]);
     }
 

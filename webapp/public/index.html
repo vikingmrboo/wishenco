@@ -883,12 +883,13 @@ function showFinalSlide(data){
 function showResult(data){
   const conds = data.conditions || [];
   const acts = data.actions || [];
-  if(conds.length) showEvents(conds, acts);
-  else if(acts.length) showActions(acts);
+  const fins = data.finishes || [];
+  if(conds.length) showEvents(conds, acts, fins);
+  else if(acts.length || fins.length) showActions(acts, fins);
   else showEnd();
 }
 
-function showEvents(conds, acts){
+function showEvents(conds, acts, fins){
   let viewing = null;
   function render(){
     if(viewing == null){
@@ -906,14 +907,20 @@ function showEvents(conds, acts){
         p.onclick = () => { viewing = Number(p.dataset.i); render(); };
       });
       const nb = qs("#nextBtn");
-      if(nb) nb.onclick = () => showActions(acts);
+      if(nb) nb.onclick = () => showActions(acts, fins);
     } else {
       const c = conds[viewing];
+      const fin = c.finish || ((fins.find(f => f.user.id === c.user.id) || {}).condition || null);
       app.innerHTML = `
         <section class="slide">
           <div class="big-center" style="min-height:180px">
             <div class="wish-big">${esc(c.user.name)}: ${esc(c.action)}</div>
           </div>
+          ${fin ? `
+          <div class="cond-final">
+            <b>Условие выхода:</b>
+            <div>${esc(fin.title)}</div>
+          </div>` : ""}
           <div class="btn-row">
             <button class="btn primary big" id="backBtn">Готово</button>
           </div>
@@ -924,7 +931,7 @@ function showEvents(conds, acts){
   render();
 }
 
-function showActions(acts){
+function showActions(acts, fins){
   app.innerHTML = `
     <section class="slide">
       <h2 class="center">Действия! 🎉</h2>
@@ -932,7 +939,13 @@ function showActions(acts){
         ${acts.map(a => `
           <li><span class="pill-mini" style="${pillStyle(a.user.id)}">${esc(a.user.name)}</span> ${esc(a.action)}</li>`).join("")}
       </ul>
-      <p class="muted center">Игра началась — вишенки следят за условиями завершения, остальные за исполнением</p>
+      ${fins.length ? `
+        <div class="cond-final">
+          <b>Условие выхода:</b>
+          ${fins.map(f => `
+            <div><span class="pill-mini" style="${pillStyle(f.user.id)}">${esc(f.user.name)}</span> ${esc(f.condition.title)}</div>`).join("")}
+        </div>` : ""}
+      <p class="muted center">Игра началась — вишенки следят за условиями выхода, остальные за исполнением</p>
     </section>`;
 }
 
