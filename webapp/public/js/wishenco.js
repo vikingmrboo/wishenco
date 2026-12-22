@@ -1,4 +1,9 @@
 "use strict";
+
+/* База API-путей. Путь относительный: браузер достраивает его от адреса
+   текущей страницы, поэтому префикс хостинга (например /wishenco/)
+   сохраняется сам. Меняется в одном месте. */
+const API_BASE = "api/v1";
 const app = document.getElementById("app");
 const modalRoot = document.getElementById("modalRoot");
 const qs = (sel, root) => (root || document).querySelector(sel);
@@ -151,7 +156,7 @@ function showSetup(){
     const names = Array.from(qs("#fields").querySelectorAll("input"))
       .map(i => i.value.trim()).filter(Boolean);
     if(names.length < 2){ toast("Нужно минимум два игрока"); return; }
-    const res = await API.post("/api/v1/users/create", names);
+    const res = await API.post(API_BASE + "/users/create", names);
     if(res.ok && res.data && Array.isArray(res.data.users)){
       showPlayers(res.data.users);
     } else {
@@ -213,7 +218,7 @@ function showPlayers(list){
   // FIX: бэкенд возвращает { users: [...] }, а не { user: {...} }.
   // Ход получает первый игрок-не-вишенка — та же логика, что в setCherries().
   qs("#makeBtn").onclick = async () => {
-    const res = await API.post("/api/v1/cherry/set", {"cherries": Array.from(cherries)});
+    const res = await API.post(API_BASE + "/cherry/set", {"cherries": Array.from(cherries)});
     if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
       const turnUser = res.data.users.find(u => !u.isCherry) || res.data.users[0];
       showExecutor(turnUser);
@@ -280,7 +285,7 @@ function showExecutor(user){
   });
 
   qs("#selectBtn").onclick = async () => {
-    const res = await API.post("/api/v1/cherry/select", { byCherry });
+    const res = await API.post(API_BASE + "/cherry/select", { byCherry });
     if(res.ok && res.data && res.data.user){
       execByCherry = !!byCherry;
       showChoiceSlide(res.data.user, "Загадай желание!", null, res.data.wishes || [], "Загадать");
@@ -355,7 +360,7 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
     errEl.textContent = "";
     const value = qs("#wishInput").value.trim();
     if(!value) return;
-    const res = await API.post("/api/v1/wish/create", { parentId, title:value });
+    const res = await API.post(API_BASE + "/wish/create", { parentId, title:value });
     if(!res.ok){
       errEl.textContent = (res.data && res.data.message) || "Не удалось добавить вариант";
       return;
@@ -369,7 +374,7 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
 
   makeBtn.onclick = async () => {
     if(selected == null) return;
-    const res = await API.post("/api/v1/wish/make", { id:selected });
+    const res = await API.post(API_BASE + "/wish/make", { id:selected });
     if(res.ok && res.data){
       handleMakeResponse(res.data);
     } else {
@@ -436,10 +441,10 @@ function bindConditionInteractions(root, st){
   // без него бэкенд не сохраняет пилюли на доску.
   const sendConditions = async payload => {
     const body = { conditions: payload };
-    if(st.endpoint === "/api/v1/wish/complete") body.saveEvents = saveEventsFlag;
+    if(st.endpoint === API_BASE + "/wish/complete") body.saveEvents = saveEventsFlag;
     const res = await API.post(st.endpoint, body);
     if(res.ok && res.data){
-      if(st.endpoint === "/api/v1/wish/complete") saveEventsFlag = false;
+      if(st.endpoint === API_BASE + "/wish/complete") saveEventsFlag = false;
       st.onDone(res.data);
     } else toast("Ошибка отправки");
   };
@@ -477,7 +482,7 @@ let saveEventsFlag = false;
 let savedPills = [];
 
 async function loadSaved(){
-  const res = await API.get("/api/v1/wish/saved");
+  const res = await API.get(API_BASE + "/wish/saved");
   if(res.ok && res.data && Array.isArray(res.data.saved)) savedPills = res.data.saved;
   return savedPills;
 }
@@ -510,7 +515,7 @@ function savedBlockHTML(list){
 }
 
 async function deleteSaved(pill, rerender){
-  const res = await API.del("/api/v1/wish/saved/" + pill.id);
+  const res = await API.del(API_BASE + "/wish/saved/" + pill.id);
   if(res.ok || res.status === 404){
     savedPills = savedPills.filter(s => s.id !== pill.id);
     toast("Пилюля удалена");
@@ -558,7 +563,7 @@ function showSavedDetail(pill, rerender){
 
 /* ---------- слайд условий исполнения ---------- */
 async function showExecutionSlide(user, wish){
-  const res = await API.get("/api/v1/wish/conditions/list?wishId=" + wish.id);
+  const res = await API.get(API_BASE + "/wish/conditions/list?wishId=" + wish.id);
   if(!res.ok || !res.data){ toast("Не удалось загрузить условия"); return; }
   const conditions = res.data.conditions || [];
   const cherryList = res.data.cherries || [];
@@ -611,7 +616,7 @@ async function showExecutionSlide(user, wish){
       get assignments(){ return st.assignments; },
       get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
       get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
-      cherryList, endpoint:"/api/v1/wish/condition/set",
+      cherryList, endpoint:API_BASE + "/wish/condition/set",
       allFilled,
       rerender: render,
       onDone: data => showFinalSlide(data)
@@ -620,7 +625,7 @@ async function showExecutionSlide(user, wish){
     bindForms(app, [
       {
         submit: async (value, errEl) => {
-          const r = await API.post("/api/v1/wish/add", { parentId:wish.id, title:value });
+          const r = await API.post(API_BASE + "/wish/add", { parentId:wish.id, title:value });
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить вопрос";
             return;
@@ -630,7 +635,7 @@ async function showExecutionSlide(user, wish){
       },
       {
         submit: async (value, errEl) => {
-          const r = await API.post("/api/v1/condition/create", { title:value, trigger:true });
+          const r = await API.post(API_BASE + "/condition/create", { title:value, trigger:true });
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
             return;
@@ -704,7 +709,7 @@ function showFinalSlide(data){
       get assignments(){ return st.assignments; },
       get selectedCondition(){ return st.selectedCondition; }, set selectedCondition(v){ st.selectedCondition = v; },
       get pickedCherry(){ return st.pickedCherry; }, set pickedCherry(v){ st.pickedCherry = v; },
-      cherryList, endpoint:"/api/v1/wish/complete",
+      cherryList, endpoint:API_BASE + "/wish/complete",
       allFilled,
       rerender: render,
       onDone: data => showResult(data)
@@ -713,7 +718,7 @@ function showFinalSlide(data){
     bindForms(app, [
       {
         submit: async (value, errEl) => {
-          const r = await API.post("/api/v1/condition/create", { title:value, trigger:false });
+          const r = await API.post(API_BASE + "/condition/create", { title:value, trigger:false });
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
             return;
@@ -938,7 +943,7 @@ function openHelpModal(){
 
 /* ---------- рестарт ---------- */
 document.getElementById("restartBtn").onclick = async () => {
-  const res = await API.get("/api/v1/restart");
+  const res = await API.get(API_BASE + "/restart");
   if(res.status === 201) location.reload();
   else toast("Не удалось начать новую игру");
 };
@@ -947,7 +952,7 @@ document.getElementById("helpBtn").onclick = openHelpModal;
 
 /* ---------- старт ---------- */
 (async function init(){
-  const res = await API.get("/api/v1/cherry/get");
+  const res = await API.get(API_BASE + "/cherry/get");
   if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
     showPlayers(res.data.users);
   } else {
