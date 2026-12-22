@@ -4,52 +4,85 @@ namespace App\Services;
 
 use App\Models\Condition;
 use App\Models\Wish;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Игровая сессия живёт в кэше (Redis, см. CACHE_STORE=redis),
+ * Игровая сессия живёт в кэше Laravel (см. CACHE_STORE),
  * а шаблоны желаний и условий — в базе: они сохраняются между партиями.
  *
- * В кэше лежат три ключа:
- *   wishenco:users — игроки (имя, вишенка);
- *   wishenco:state — стадия, ход, выбранное дерево, ответы, условия партии;
- *   wishenco:saved — пилюли сохранённых событий (см. saveEvents()).
+ * Каждая игра изолирована: идентификатор сессии приходит заголовком
+ * X-Game-Session (его генерирует фронт) и входит во все ключи кэша:
+ *   wishenco:{session}:users — игроки (имя, вишенка);
+ *   wishenco:{session}:state — стадия, ход, дерево, ответы, условия партии;
+ *   wishenco:{session}:saved — пилюли сохранённых событий (saveEvents()).
+ * Запрос без корректного заголовка (curl, тесты) попадает в сессию "default".
  * TTL продлевается при каждой записи, брошенная партия сама исчезает.
- * restart() стирает игроков, ход и выборы, но сохраняет пилюли: они переходят
- * от игры к игре, пока жива сессия кэша, — отдельной базы у них нет.
  */
 class GameService
 {
-    private const USERS_KEY = 'wishenco:users';
-    private const STATE_KEY = 'wishenco:state';
-    private const SAVED_KEY = 'wishenco:saved';
+    public const SESSION_HEADER = 'X-Game-Session';
     private const TTL_MINUTES = 240;
+
+    private string $session;
+
+    public function __construct(string $session)
+    {
+        $this->session = $session;
+    }
+
+    /** Читает и валидирует сессию из запроса; без корректного заголовка — default. */
+    public static function fromRequest(Request $request): self
+    {
+        $id = trim((string) $request->header(self::SESSION_HEADER, ''));
+
+        if (!preg_match('/^[A-Za-z0-9_-]{8,64}$/', $id)) {
+            $id = 'default';
+        }
+
+        return new self($id);
+    }
+
+    private function usersKey(): string
+    {
+        return "wishenco:{$this->session}:users";
+    }
+
+    private function stateKey(): string
+    {
+        return "wishenco:{$this->session}:state";
+    }
+
+    private function savedCacheKey(): string
+    {
+        return "wishenco:{$this->session}:saved";
+    }
 
     // ------------------------------------------------------------------
     //  Хранилище
     // ------------------------------------------------------------------
 
-    private static function users(): array
+    private function users(): array
     {
-        return Cache::get(self::USERS_KEY, []);
+        return Cache::get($this->usersKey(), []);
     }
 
-    private static function putUsers(array $users): void
+    private function putUsers(array $users): void
     {
-        Cache::put(self::USERS_KEY, $users, now()->addMinutes(self::TTL_MINUTES));
+        Cache::put($this->usersKey(), $users, now()->addMinutes(self::TTL_MINUTES));
     }
 
-    public static function state(): array
+    public function state(): array
     {
-        return array_merge(self::defaultState(), Cache::get(self::STATE_KEY, []));
+        return array_merge($this->defaultState(), Cache::get($this->stateKey(), []));
     }
 
-    public static function putState(array $state): void
+    public function putState(array $state): void
     {
-        Cache::put(self::STATE_KEY, $state, now()->addMinutes(self::TTL_MINUTES));
+        Cache::put($this->stateKey(), $state, now()->addMinutes(self::TTL_MINUTES));
     }
 
-    private static function defaultState(): array
+    private function defaultState(): array
     {
         return [
             'stage'          => 'wishes',  // wishes | exec | finish | done
@@ -67,19 +100,19 @@ class GameService
 
     // ------------------------------------------------------------------
     //  Сохранённые события — пилюли на доске
-    //  Хранятся в кэше так же, как набор игроков: той же записью, с тем же
-    //  TTL. Отдельной базы нет, из сессии в сессию пилюли не переносятся.
-    //  Новая партия (restart) их сохраняет.
+    //  Хранятся в кэше своей сессии так же, как набор игроков: той же
+    //  записью, с тем же TTL. Отдельной базы нет, в другие сессии пилюли
+    //  не переносятся. Новая партия (restart) их сохраняет.
     // ------------------------------------------------------------------
 
-    public static function savedEvents(): array
+    public function savedEvents(): array
     {
-        return Cache::get(self::SAVED_KEY, []);
+        return Cache::get($this->savedCacheKey(), []);
     }
 
-    private static function putSaved(array $saved): void
+    private function putSaved(array $saved): void
     {
-        Cache::put(self::SAVED_KEY, $saved, now()->addMinutes(self::TTL_MINUTES));
+        Cache::put($this->savedCacheKey(), $saved, now()->addMinutes(self::TTL_MINUTES));
     }
 
     /**
@@ -87,21 +120,21 @@ class GameService
      * та же вишенка с тем же условием, действием и условием выхода
      * во второй раз не сохранится.
      */
-    public static function saveEvents(array $events): void
+    public function saveEvents(array $events): void
     {
         if (!$events) {
             return;
         }
 
-        $saved = self::savedEvents();
+        $saved = $this->savedEvents();
         $seen  = [];
 
         foreach ($saved as $existing) {
-            $seen[self::savedKey($existing)] = true;
+            $seen[$this->pillKey($existing)] = true;
         }
 
         foreach ($events as $event) {
-            $key = self::savedKey($event);
+            $key = $this->pillKey($event);
             if (isset($seen[$key])) {
                 continue;
             }
@@ -110,11 +143,11 @@ class GameService
             $saved[] = $event + ['id' => bin2hex(random_bytes(8))];
         }
 
-        self::putSaved($saved);
+        $this->putSaved($saved);
     }
 
     /** Ключ дедупликации: вишенка + условие + действие + условие выхода. */
-    private static function savedKey(array $event): string
+    private function pillKey(array $event): string
     {
         return implode('|', [
             (string) ($event['user']['id'] ?? ''),
@@ -125,9 +158,9 @@ class GameService
     }
 
     /** Удаляет пилюлю по id. Возвращает false, если такой пилюли нет. */
-    public static function deleteSavedEvent(string $id): bool
+    public function deleteSavedEvent(string $id): bool
     {
-        $saved = self::savedEvents();
+        $saved = $this->savedEvents();
         $kept  = array_values(array_filter(
             $saved,
             fn (array $event) => (string) ($event['id'] ?? '') !== $id
@@ -137,23 +170,23 @@ class GameService
             return false;
         }
 
-        self::putSaved($kept);
+        $this->putSaved($kept);
 
         return true;
     }
 
     /**
-     * Полный сброс партии: чистится только кэш.
-     * Шаблоны желаний и условий остаются в базе, сохранённые пилюли — в кэше:
-     * они переходят от игры к игре, TTL продлевается.
+     * Полный сброс партии своей сессии: чистятся игроки и состояние.
+     * Шаблоны желаний и условий остаются в базе, сохранённые пилюли — в кэше
+     * той же сессии: они переходят от игры к игре, TTL продлевается.
      */
-    public static function restart(): void
+    public function restart(): void
     {
-        Cache::forget(self::USERS_KEY);
-        Cache::forget(self::STATE_KEY);
+        Cache::forget($this->usersKey());
+        Cache::forget($this->stateKey());
 
-        if (($saved = Cache::get(self::SAVED_KEY)) !== null) {
-            Cache::put(self::SAVED_KEY, $saved, now()->addMinutes(self::TTL_MINUTES));
+        if (($saved = Cache::get($this->savedCacheKey())) !== null) {
+            Cache::put($this->savedCacheKey(), $saved, now()->addMinutes(self::TTL_MINUTES));
         }
     }
 
@@ -161,12 +194,12 @@ class GameService
     //  Игроки
     // ------------------------------------------------------------------
 
-    public static function getUsers(): array
+    public function getUsers(): array
     {
-        return self::users();
+        return $this->users();
     }
 
-    public static function createPlayers(array $names): array
+    public function createPlayers(array $names): array
     {
         $users = [];
         foreach ($names as $i => $name) {
@@ -177,7 +210,7 @@ class GameService
             ];
         }
 
-        self::putUsers($users);
+        $this->putUsers($users);
 
         return $users;
     }
@@ -186,9 +219,9 @@ class GameService
      * Отмечает вишенок. Бросает InvalidArgumentException, если среди id есть
      * несуществующие игроки или не осталось ни одного не-вишенки.
      */
-    public static function setCherries(array $userIds): array
+    public function setCherries(array $userIds): array
     {
-        $users = self::users();
+        $users = $this->users();
         $known = array_column($users, 'id');
         $ids   = array_values(array_unique(array_map('intval', $userIds)));
 
@@ -204,10 +237,10 @@ class GameService
             $user['isCherry'] = in_array($user['id'], $ids, true);
         }
         unset($user);
-        self::putUsers($users);
+        $this->putUsers($users);
 
         // состояние: список вишенок + ход у первого игрока-не-вишенки
-        $state = self::state();
+        $state = $this->state();
         $state['cherries'] = $ids;
 
         foreach ($users as $user) {
@@ -216,24 +249,24 @@ class GameService
                 break;
             }
         }
-        self::putState($state);
+        $this->putState($state);
 
-        return self::users();
+        return $this->users();
     }
 
     /**
      * Запоминает способ исполнения желания (byCherry) и возвращает данные
      * для фронта: { user: игрок, который сейчас ходит, wishes: корневые действия }.
      */
-    public static function selectExecution(bool $byCherry): array
+    public function selectExecution(bool $byCherry): array
     {
-        $state = self::state();
+        $state = $this->state();
         $state['byCherry'] = $byCherry;
-        self::putState($state);
+        $this->putState($state);
 
         return [
-            'user'   => self::currentUser(),
-            'wishes' => self::wishTree(),
+            'user'   => $this->currentUser(),
+            'wishes' => $this->wishTree(),
         ];
     }
 
@@ -242,12 +275,12 @@ class GameService
     // ------------------------------------------------------------------
 
     /** Корневые действия-шаблоны: [{id, title, parentId}, ...] */
-    public static function wishTree(): array
+    public function wishTree(): array
     {
         return Wish::whereNull('parent_id')
             ->orderBy('id')
             ->get()
-            ->map(fn (Wish $w) => self::wishShape($w))
+            ->map(fn (Wish $w) => $this->wishShape($w))
             ->values()
             ->all();
     }
@@ -256,39 +289,39 @@ class GameService
     //  Ход игры — ход, выборы и ответы только в кэше
     // ------------------------------------------------------------------
 
-    public static function currentUser(): ?array
+    public function currentUser(): ?array
     {
-        $state = self::state();
+        $state = $this->state();
         if (!$state['turnUserId']) {
             return null;
         }
 
-        foreach (self::users() as $user) {
+        foreach ($this->users() as $user) {
             if ((int) $user['id'] === (int) $state['turnUserId']) {
-                return self::userShape($user);
+                return $this->userShape($user);
             }
         }
 
         return null;
     }
 
-    public static function currentRoot(): ?array
+    public function currentRoot(): ?array
     {
-        $state = self::state();
+        $state = $this->state();
         if (!$state['selectedWishId']) {
             return null;
         }
 
         $root = Wish::find($state['selectedWishId']);
 
-        return $root ? self::wishShape($root) : null;
+        return $root ? $this->wishShape($root) : null;
     }
 
     /** Передаёт ход следующему не-вишенке по кругу. */
-    public static function nextTurn(): void
+    public function nextTurn(): void
     {
-        $state = self::state();
-        $users = self::users();
+        $state = $this->state();
+        $users = $this->users();
 
         $active = array_values(array_filter(
             $users,
@@ -297,7 +330,7 @@ class GameService
 
         if (!$active) {
             $state['turnUserId'] = null;
-            self::putState($state);
+            $this->putState($state);
 
             return;
         }
@@ -311,16 +344,16 @@ class GameService
         }
 
         $state['turnUserId'] = $active[$index]['id'];
-        self::putState($state);
+        $this->putState($state);
     }
 
     /** Вишенки текущей партии в виде шейпов игроков. */
-    public static function cherries(): array
+    public function cherries(): array
     {
-        $state = self::state();
+        $state = $this->state();
 
         return array_values(array_filter(
-            self::users(),
+            $this->users(),
             fn ($u) => in_array((int) $u['id'], $state['cherries'], true)
         ));
     }
@@ -329,7 +362,7 @@ class GameService
     //  Шейпы для ответов API
     // ------------------------------------------------------------------
 
-    public static function userShape(array $user): array
+    public function userShape(array $user): array
     {
         return [
             'id'       => (int) $user['id'],
@@ -338,7 +371,7 @@ class GameService
         ];
     }
 
-    public static function wishShape(Wish $wish): array
+    public function wishShape(Wish $wish): array
     {
         return [
             'id'       => (int) $wish->id,
@@ -347,7 +380,7 @@ class GameService
         ];
     }
 
-    public static function conditionShape(Condition $condition): array
+    public function conditionShape(Condition $condition): array
     {
         return [
             'id'      => (int) $condition->id,

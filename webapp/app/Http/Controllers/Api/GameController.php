@@ -8,15 +8,19 @@ use Illuminate\Http\JsonResponse;
 
 class GameController extends Controller
 {
+    public function __construct(private readonly GameService $game)
+    {
+    }
+
     /**
      * GET /api/v1/restart
-     * Полный сброс партии: чистится только кэш — игроки, ход, выборы и условия
-     * партии не переносятся в новую игру. Шаблоны желаний и условий остаются
-     * в базе. Ответ 201.
+     * Полный сброс партии только своей сессии: чистятся игроки, ход, выборы
+     * и условия текущей игры. Шаблоны желаний и условий остаются в базе,
+     * сохранённые пилюли — в кэше той же сессии. Ответ 201.
      */
     public function restart(): JsonResponse
     {
-        GameService::restart();
+        $this->game->restart();
 
         return response()->json([], 201);
     }

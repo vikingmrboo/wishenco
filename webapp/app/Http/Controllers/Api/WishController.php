@@ -12,6 +12,10 @@ use Illuminate\Support\Facades\Validator;
 
 class WishController extends Controller
 {
+    public function __construct(private readonly GameService $game)
+    {
+    }
+
     /**
      * POST /api/v1/wish/create
      * Тело: {"parentId": null, "title": "Пить"}.
@@ -58,7 +62,7 @@ class WishController extends Controller
         ]);
 
         $wish  = Wish::findOrFail($data['id']);
-        $state = GameService::state();
+        $state = $this->game->state();
 
         if ($wish->parent_id === null) {
             // Выбрано действие (корневое желание) — новое дерево, ответы сбрасываются.
@@ -84,14 +88,14 @@ class WishController extends Controller
             $state['stage'] = 'exec';
         }
 
-        GameService::putState($state);
-        GameService::nextTurn();
+        $this->game->putState($state);
+        $this->game->nextTurn();
 
         $wishes = Wish::where('parent_id', $wish->id)->orderBy('id')->get();
 
         return response()->json($this->makeResponse(
             $wish,
-            $wishes->map(fn (Wish $w) => GameService::wishShape($w))->values()->all(),
+            $wishes->map(fn (Wish $w) => $this->game->wishShape($w))->values()->all(),
             $wishes->isEmpty()
         ));
     }
@@ -120,7 +124,7 @@ class WishController extends Controller
             'chosen' => false,
         ]);
 
-        GameService::nextTurn();
+        $this->game->nextTurn();
 
         return response()->json($this->makeResponse($question, [], false));
     }
@@ -143,7 +147,7 @@ class WishController extends Controller
                     'trigger' => (bool) $c->trigger,
                 ])
                 ->all(),
-            'cherries' => GameService::cherries(),
+            'cherries' => $this->game->cherries(),
         ]);
     }
 
@@ -163,7 +167,7 @@ class WishController extends Controller
             ], 400);
         }
 
-        $state = GameService::state();
+        $state = $this->game->state();
 
         if (!$state['selectedWishId']) {
             return response()->json(['message' => 'Желание не выбрано'], 400);
@@ -186,7 +190,7 @@ class WishController extends Controller
             $condition = Condition::find($row['conditionId']);
             if ($condition && $condition->trigger) {
                 $user = !empty($row['userId'])
-                    ? collect(GameService::getUsers())->firstWhere('id', (int) $row['userId'])
+                    ? collect($this->game->getUsers())->firstWhere('id', (int) $row['userId'])
                     : null;
 
                 $triggerConditions[] = [
@@ -201,19 +205,19 @@ class WishController extends Controller
         if ($state['stage'] === 'exec') {
             $state['stage'] = 'finish';
         }
-        GameService::putState($state);
-        GameService::nextTurn();
+        $this->game->putState($state);
+        $this->game->nextTurn();
 
         return response()->json([
-            'user'              => GameService::currentUser(),
+            'user'              => $this->game->currentUser(),
             'triggerConditions' => $triggerConditions,
-            'cherries'          => GameService::cherries(),
+            'cherries'          => $this->game->cherries(),
             // Каталог для слайда условия завершения: только trigger = false.
             'conditions'        => Condition::query()
                 ->where('trigger', false)
                 ->orderBy('id')
                 ->get()
-                ->map(fn (Condition $c) => GameService::conditionShape($c))
+                ->map(fn (Condition $c) => $this->game->conditionShape($c))
                 ->values()
                 ->all(),
         ]);
@@ -240,7 +244,7 @@ class WishController extends Controller
             ], 400);
         }
 
-        $state = GameService::state();
+        $state = $this->game->state();
         $root = Wish::find($state['selectedWishId']);
 
         if (!$root) {
@@ -250,7 +254,7 @@ class WishController extends Controller
         // Условия завершения — только в кэш, на события не влияют.
         $state['conditions']['finish'] = $finishRows;
         $state['stage'] = 'done';
-        GameService::putState($state);
+        $this->game->putState($state);
 
         // События — строго из исполнительных условий партии (trigger = true).
         $execRows = $state['conditions']['exec'] ?? [];
@@ -291,9 +295,9 @@ class WishController extends Controller
         $conditions = [];
         $actions = [];
 
-        foreach (GameService::cherries() as $cherry) {
+        foreach ($this->game->cherries() as $cherry) {
             $finish      = $finishFor((int) $cherry['id']);
-            $finishShape = $finish ? GameService::conditionShape($finish) : null;
+            $finishShape = $finish ? $this->game->conditionShape($finish) : null;
 
             $row = collect($execRows)->firstWhere('userId', (int) $cherry['id'])
                 ?? collect($execRows)->firstWhere('userId', null);
@@ -305,7 +309,7 @@ class WishController extends Controller
                 if ($condition && $condition->trigger) {
                     $conditions[] = [
                         'user'      => $cherry,
-                        'condition' => GameService::conditionShape($condition),
+                        'condition' => $this->game->conditionShape($condition),
                         'action'    => $action,
                         'finish'    => $finishShape,
                     ];
@@ -324,7 +328,7 @@ class WishController extends Controller
         // к этому моменту уже известно, сохраняем вместе с ним. База не
         // используется: пилюли живут только в сессии кэша.
         if ($request->boolean('saveEvents') && $conditions) {
-            GameService::saveEvents(array_map(
+            $this->game->saveEvents(array_map(
                 fn (array $c) => [
                     'user'      => ['id' => $c['user']['id'], 'name' => $c['user']['name']],
                     'condition' => ['id' => $c['condition']['id'], 'title' => $c['condition']['title']],
@@ -344,19 +348,19 @@ class WishController extends Controller
         if ($generalRow) {
             $condition = $finishConditions[$generalRow['conditionId']] ?? null;
             if ($condition && !$condition->trigger) {
-                $finishGeneral = GameService::conditionShape($condition);
+                $finishGeneral = $this->game->conditionShape($condition);
             }
         }
 
         // Разделённые условия выхода — только для вишенок.
         $finishes = [];
         if ($finishGeneral === null) {
-            foreach (GameService::cherries() as $cherry) {
+            foreach ($this->game->cherries() as $cherry) {
                 $condition = $finishFor((int) $cherry['id']);
                 if ($condition) {
                     $finishes[] = [
-                        'user'      => GameService::userShape($cherry),
-                        'condition' => GameService::conditionShape($condition),
+                        'user'      => $this->game->userShape($cherry),
+                        'condition' => $this->game->conditionShape($condition),
                     ];
                 }
             }
@@ -371,7 +375,7 @@ class WishController extends Controller
             // Общее условие выхода одним блоком или null.
             'finishGeneral' => $finishGeneral,
             // Доска целиком: пилюли этой партии + сохранённые из прошлых игр.
-            'saved'         => GameService::savedEvents(),
+            'saved'         => $this->game->savedEvents(),
         ]);
     }
 
@@ -382,7 +386,7 @@ class WishController extends Controller
      */
     public function savedList(): JsonResponse
     {
-        return response()->json(['saved' => GameService::savedEvents()]);
+        return response()->json(['saved' => $this->game->savedEvents()]);
     }
 
     /**
@@ -391,7 +395,7 @@ class WishController extends Controller
      */
     public function savedDelete(string $id): JsonResponse
     {
-        $deleted = GameService::deleteSavedEvent($id);
+        $deleted = $this->game->deleteSavedEvent($id);
 
         return response()->json([], $deleted ? 200 : 404);
     }
@@ -414,7 +418,7 @@ class WishController extends Controller
         }
 
         // игроки теперь живут в кэше, а не в таблице players
-        $userIds = array_map(fn ($u) => (int) $u['id'], GameService::getUsers());
+        $userIds = array_map(fn ($u) => (int) $u['id'], $this->game->getUsers());
 
         foreach ($request->input('conditions', []) as $row) {
             if (!empty($row['userId']) && !in_array((int) $row['userId'], $userIds, true)) {
@@ -436,8 +440,8 @@ class WishController extends Controller
     private function makeResponse(?Wish $wish, array $wishes, bool $showConditions): array
     {
         return [
-            'user' => GameService::currentUser(),
-            'wish' => $wish ? GameService::wishShape($wish) : null,
+            'user' => $this->game->currentUser(),
+            'wish' => $wish ? $this->game->wishShape($wish) : null,
             'wishes' => $wishes,
             'showConditions' => $showConditions,
         ];
@@ -450,7 +454,7 @@ class WishController extends Controller
      */
     private function actionTitle(Wish $root): string
     {
-        $answers = GameService::state()['answers'];
+        $answers = $this->game->state()['answers'];
         if ($answers === []) {
             return $root->title;
         }

@@ -6,10 +6,28 @@ const qs = (sel, root) => (root || document).querySelector(sel);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
+/* ---------- сессия партии ----------
+   Свой идентификатор на вкладку: две вкладки/два браузера = две
+   независимые игры. Переживает перезагрузку страницы (рестарт),
+   умирает вместе со вкладкой. */
+const SESSION = (() => {
+  let s = null;
+  try { s = sessionStorage.getItem("wishencoSession"); } catch(e){}
+  if(!s || !/^[A-Za-z0-9_-]{8,64}$/.test(s)){
+    s = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "")
+                            : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+    if(s.length < 8) s = (s + "00000000").slice(0, 8);
+    try { sessionStorage.setItem("wishencoSession", s); } catch(e){}
+  }
+  return s;
+})();
+
+const sessionHeaders = () => ({ "X-Game-Session": SESSION });
+
 const API = {
   async get(url){
     try{
-      const r = await fetch(url);
+      const r = await fetch(url, { headers: sessionHeaders() });
       let d = null; try{ d = await r.json(); }catch(e){}
       return { ok:r.ok, status:r.status, data:d };
     }catch(e){
@@ -21,7 +39,7 @@ const API = {
     try{
       const r = await fetch(url, {
         method:"POST",
-        headers:{ "Content-Type":"application/json" },
+        headers:{ "Content-Type":"application/json", ...sessionHeaders() },
         body: JSON.stringify(body)
       });
       let d = null; try{ d = await r.json(); }catch(e){}
@@ -33,7 +51,7 @@ const API = {
   },
   async del(url){
     try{
-      const r = await fetch(url, { method:"DELETE" });
+      const r = await fetch(url, { method:"DELETE", headers: sessionHeaders() });
       let d = null; try{ d = await r.json(); }catch(e){}
       return { ok:r.ok, status:r.status, data:d };
     }catch(e){
