@@ -281,3 +281,70 @@
   }
   .saved-pill{ outline:3px dashed rgba(255,255,255,.6); outline-offset:-5px; }
   .saved-title{ margin-top:22px; }
+
+  /* ---------- кнопка помощи в шапке ---------- */
+  .header-actions{ display:flex; align-items:center; gap:12px; flex:none; }
+  #helpBtn{
+    width:52px; height:52px; border-radius:50%; flex:none;
+    border:3px solid #b62b5f; background:#ff5b8d; color:#fff;
+    font-family:inherit; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:0 5px 0 #b62b5f, 0 8px 14px rgba(0,0,0,.25);
+    transition:transform .12s, box-shadow .08s;
+  }
+  #helpBtn .qm{
+    font-size:2.1rem; font-weight:900; line-height:1;
+    text-shadow:0 3px 0 rgba(0,0,0,.28);
+    transform:rotate(8deg);
+  }
+  #helpBtn:hover{ filter:brightness(1.07); transform:rotate(-8deg) scale(1.06); }
+  #helpBtn:active{ transform:translateY(4px); box-shadow:0 1px 0 #b62b5f; }
+
+  /* ---------- модалка «Как играть» ---------- */
+  .help-modal{
+    align-items:stretch;
+    width:min(680px, 94vw); max-height:90vh;
+    padding:26px 26px 20px; position:relative;
+  }
+  .help-close{
+    position:absolute; top:12px; right:12px; z-index:2;
+    width:42px; height:42px; border-radius:50%; flex:none;
+    border:3px solid #2f2350; background:#ffd23f; color:#3a2b58;
+    font-family:inherit; font-size:1.35rem; font-weight:900; cursor:pointer;
+    box-shadow:0 3px 0 #b8860b; transition:transform .08s;
+    display:flex; align-items:center; justify-content:center; line-height:1;
+  }
+  .help-close:active{ transform:translateY(3px); box-shadow:0 1px 0 #b8860b; }
+  .help-scroll{
+    overflow-y:auto; max-height:min(62vh, 620px);
+    display:flex; flex-direction:column; gap:10px;
+    text-align:left; padding:4px 8px 4px 2px;
+  }
+  .help-scroll::-webkit-scrollbar{ width:10px; }
+  .help-scroll::-webkit-scrollbar-thumb{ background:#cbbfec; border-radius:8px; }
+  .help-scroll p{ margin:0; }
+  .help-h{ margin:10px 0 2px; font-size:1.15rem; }
+  .help-roles{
+    background:#fff3cd; border:3px solid #ffd23f; border-radius:16px;
+    padding:10px 16px; display:flex; flex-direction:column; gap:6px;
+  }
+  .help-step{ display:flex; gap:10px; align-items:flex-start; }
+  .help-num{
+    flex:none; width:30px; height:30px; border-radius:50%;
+    background:#ffd23f; border:3px solid #2f2350; color:#3a2b58;
+    font-weight:900; font-size:.95rem;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:0 2px 0 #b8860b;
+  }
+  .help-ex{
+    background:#f4efff; border:3px dashed #8a6fd1; border-radius:16px;
+    padding:12px 16px; font-size:.97rem; line-height:1.55;
+  }
+  .help-faq{ display:flex; flex-direction:column; gap:8px; }
+  .help-faq details{
+    background:#fff; border:3px solid #cbbfec; border-radius:14px;
+    padding:10px 14px;
+  }
+  .help-faq details[open]{ border-color:#8a6fd1; }
+  .help-faq summary{ font-weight:800; cursor:pointer; user-select:none; }
+  .help-faq details p{ margin:8px 0 2px; }
