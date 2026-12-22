@@ -10,10 +10,11 @@ class Wish extends Model
 {
     protected $table = 'wishes';
 
-    protected $fillable = ['parent_id', 'title', 'chosen'];
+    protected $fillable = ['parent_id', 'title', 'chosen', 'by_cherry'];
 
     protected $casts = [
         'chosen' => 'boolean',
+        'by_cherry' => 'boolean',
     ];
 
     public function parent(): BelongsTo

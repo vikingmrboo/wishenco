@@ -265,8 +265,9 @@ class GameService
         $this->putState($state);
 
         return [
-            'user'   => $this->currentUser(),
-            'wishes' => $this->wishTree(),
+            'user'     => $this->currentUser(),
+            'byCherry' => $byCherry,
+            'wishes'   => $this->wishTree($byCherry),
         ];
     }
 
@@ -274,10 +275,16 @@ class GameService
     //  Шаблоны желаний — в базе, живут между партиями
     // ------------------------------------------------------------------
 
-    /** Корневые действия-шаблоны: [{id, title, parentId}, ...] */
-    public function wishTree(): array
+    /**
+     * Корневые действия-шаблоны: [{id, title, parentId}, ...].
+     * Фильтр по способу исполнения применяется только к корням
+     * (parent_id IS NULL): дети наследуют by_cherry от родителя
+     * и в каталог не попадают.
+     */
+    public function wishTree(?bool $byCherry = null): array
     {
         return Wish::whereNull('parent_id')
+            ->when($byCherry !== null, fn ($q) => $q->where('by_cherry', $byCherry))
             ->orderBy('id')
             ->get()
             ->map(fn (Wish $w) => $this->wishShape($w))

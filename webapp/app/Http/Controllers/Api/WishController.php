@@ -37,10 +37,20 @@ class WishController extends Controller
             ], 400);
         }
 
+        $parentId = $request->input('parentId');
+
+        // Корень запоминает способ исполнения партии: вишенка делает сама
+        // («что делает») или действие над вишенкой («что делать»).
+        // Ребёнок наследует способ корня; страховка — false (NOT NULL DEFAULT false).
+        $byCherry = $parentId === null
+            ? (bool) ($this->game->state()['byCherry'] ?? false)
+            : (Wish::find($parentId)->by_cherry ?? false);
+
         $wish = Wish::create([
-            'parent_id' => $request->input('parentId'),
+            'parent_id' => $parentId,
             'title' => trim($request->input('title')),
             'chosen' => false,
+            'by_cherry' => $byCherry,
         ]);
 
         return response()->json([
@@ -63,6 +73,15 @@ class WishController extends Controller
 
         $wish  = Wish::findOrFail($data['id']);
         $state = $this->game->state();
+
+        // Действие должно соответствовать способу исполнения, выбранному в партии:
+        // корень «делает вишенка» не выбирается после «На вишенке» и наоборот.
+        if ($wish->parent_id === null
+            && (bool) $wish->by_cherry !== (bool) $state['byCherry']) {
+            return response()->json([
+                'message' => 'Это действие не подходит к выбранному способу исполнения',
+            ], 400);
+        }
 
         if ($wish->parent_id === null) {
             // Выбрано действие (корневое желание) — новое дерево, ответы сбрасываются.
@@ -118,10 +137,14 @@ class WishController extends Controller
             ], 400);
         }
 
+        // Вопрос наследует способ исполнения от своего корня.
+        $parent = Wish::find($request->input('parentId'));
+
         $question = Wish::create([
             'parent_id' => $request->input('parentId'),
             'title' => trim($request->input('title')),
             'chosen' => false,
+            'by_cherry' => $parent->by_cherry ?? false,
         ]);
 
         $this->game->nextTurn();

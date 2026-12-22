@@ -251,6 +251,7 @@ function showPlayers(list){
 }
 
 /* ---------- слайд: исполнитель желания ---------- */
+let execByCherry = null; // способ исполнения текущей партии: true — вишенка делает сама, false — над вишенкой
 function showExecutor(user){
   let byCherry = null;
   app.innerHTML = `
@@ -281,6 +282,7 @@ function showExecutor(user){
   qs("#selectBtn").onclick = async () => {
     const res = await API.post("/api/v1/cherry/select", { byCherry });
     if(res.ok && res.data && res.data.user){
+      execByCherry = !!byCherry;
       showChoiceSlide(res.data.user, "Загадай желание!", null, res.data.wishes || [], "Загадать");
     } else {
       toast("Не удалось выбрать способ исполнения");
@@ -300,7 +302,10 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
       <div class="cols">
         <div class="col-list" id="list"></div>
         <form id="addForm" class="side-form">
-          <label>Свой вариант<input id="wishInput" autocomplete="off"></label>
+          <label>${parentId == null
+            ? (execByCherry ? "Свой вариант — что вишенка делает (танцует, ищет…)"
+                            : "Свой вариант — что делают над вишенкой (дёргать, гладить…)")
+            : "Свой вариант"}<input id="wishInput" autocomplete="off"></label>
           <div class="error" id="wishErr"></div>
           <button class="btn green" type="submit">Добавить</button>
         </form>
@@ -876,7 +881,7 @@ function openHelpModal(){
           <div class="help-step"><span class="help-num">1</span><div><b>Имена.</b> Занесите всех, минимум двое — каждому своё поле, «+» добавляет строку.</div></div>
           <div class="help-step"><span class="help-num">2</span><div><b>Вишенки.</b> Щёлкайте по пилюлям, чтобы отметить исполнителей — можно нескольких. <b>Хотя бы один игрок должен остаться не-вишенкой</b>, иначе некому ходить — игра не пропустит. Кнопка «Случайно» отметит за вас любое число.</div></div>
           <div class="help-step"><span class="help-num">3</span><div><b>Как исполнять</b> — выбирает первый не-вишенка:<br>🍒 <b>«Вишенкой»</b> — вишенка сама делает действие («вишенка пьёт воду»);<br>🎯 <b>«На вишенке»</b> — действие направлено на вишенку («вишенку дёргают за ухо 5 раз»).</div></div>
-          <div class="help-step"><span class="help-num">4</span><div><b>Действие.</b> Выберите из списка или придумайте своё справа — кнопка «Добавить». Действие отвечает на вопрос <b>«Что делать?»</b> и это всегда глагол: «Пьёт», «Гуляет», «Танцует». Нажали «Загадать» — ход перешёл следующему игроку.</div></div>
+          <div class="help-step"><span class="help-num">4</span><div><b>Действие.</b> Выберите из списка или придумайте своё справа — кнопка «Добавить». <b>Список уже отфильтрован</b> под способ из шага 3:<br>🍒 «Вишенкой» — действие отвечает на вопрос «Что делает?»: «Танцует», «Гуляет», «Ищет»;<br>🎯 «На вишенке» — на вопрос «Что делать?»: «Дёргать», «Гладить», «Ущипнуть». Списки не смешиваются. Нажали «Загадать» — ход перешёл следующему игроку.</div></div>
           <div class="help-step"><span class="help-num">5</span><div><b>Дополнительные вопросы</b> (необязательно). Уточняют действие: «Что пьёт?», «Где гуляет?»». Ответ — конкретное слово: «воду», «в парке». Игроки по очереди создают вопрос и дают ответ, пока вопросы не кончатся.</div></div>
           <div class="help-step"><span class="help-num">6</span><div><b>Условие исполнения</b> — «желание сработает, если…». Например: «если в фильме поздороваются». Можно <b>пропустить</b>, если оно не нужно. Кнопка «Общее условие» — одно на всех вишенок, «Разделить условия» — каждой своя: сначала щёлкните вишенку в таблице, потом условие. Здесь же можно добавить ещё один дополнительный вопрос.</div></div>
           <div class="help-step"><span class="help-num">7</span><div><b>Условие завершения</b> — «когда остановиться»: «2 глотка», «5 минут», «одна песня». Тоже можно пропустить. Нажали «Готово» — желание собрано и начинает жить!</div></div>
