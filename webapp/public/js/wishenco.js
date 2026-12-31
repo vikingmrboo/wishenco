@@ -15,8 +15,17 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
    Свой идентификатор на вкладку: две вкладки/два браузера = две
    независимые игры. Переживает перезагрузку страницы (рестарт),
    умирает вместе со вкладкой. */
-const SESSION = (() => {
+/* Сетевой режим: в ссылке есть ?g=КОД — играем компанией в один сад */
+const NET_ACTIVE = /(^|[?&])g=/.test(location.search);
+
+let SESSION = (() => {
   let s = null;
+  const mg = location.search.match(/[?&]g=([A-Za-z0-9_-]{4,64})/);
+  if(mg){
+    s = mg[1];
+    try { sessionStorage.setItem("wishencoSession", s); } catch(e){}
+    return s;
+  }
   try { s = sessionStorage.getItem("wishencoSession"); } catch(e){}
   if(!s || !/^[A-Za-z0-9_-]{8,64}$/.test(s)){
     s = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "")
@@ -27,7 +36,15 @@ const SESSION = (() => {
   return s;
 })();
 
-const sessionHeaders = () => ({ "X-Game-Session": SESSION });
+let NET_TOKEN = (() => {
+  try { return sessionStorage.getItem("wishencoToken:" + SESSION) || null; } catch(e){ return null; }
+})();
+const netSaveToken = t => {
+  NET_TOKEN = t || null;
+  try { t ? sessionStorage.setItem("wishencoToken:" + SESSION, NET_TOKEN)
+          : sessionStorage.removeItem("wishencoToken:" + SESSION); } catch(e){}
+};
+const sessionHeaders = () => ({ "X-Game-Session": SESSION, ...(NET_TOKEN ? { "X-Player-Token": NET_TOKEN } : {}) });
 
 const API = {
   async get(url){
@@ -66,7 +83,11 @@ const API = {
   }
 };
 
+let toastLast = "", toastLastAt = 0;
 function toast(msg){
+  const now = Date.now();
+  if(msg && msg === toastLast && now - toastLastAt < 1200) return;
+  toastLast = msg; toastLastAt = now;
   const t = document.createElement("div");
   t.className = "toast";
   t.textContent = msg;
@@ -139,6 +160,7 @@ function showSetup(){
         <button type="button" id="addPlayer" class="add-btn" title="Добавить игрока">+<span>Добавить игрока</span></button>
         <div class="btn-row" style="justify-content:flex-start">
           <button class="btn primary big" type="submit">Играть</button>
+          <button class="btn big" type="button" id="createGardenBtn">🌸 Создать сад</button>
         </div>
       </form>
     </section>`;
@@ -150,6 +172,8 @@ function showSetup(){
     qs("#fields").appendChild(label);
     qs("#fields").lastElementChild.querySelector("input").focus();
   };
+
+  qs("#createGardenBtn").onclick = netCreateFlow;
 
   qs("#setupForm").onsubmit = async e => {
     e.preventDefault();
@@ -169,9 +193,9 @@ function showSetup(){
 let users = [];
 let cherries = new Set();
 
-function showPlayers(list){
+function showPlayers(list, premark){
   users = list;
-  cherries = new Set();
+  cherries = new Set((premark || []).filter(u => u.isCherry).map(u => u.id));
   app.innerHTML = `
     <section class="slide">
       <h2 class="center">Выберите вишенок 🍒</h2>
@@ -219,6 +243,7 @@ function showPlayers(list){
   // Ход получает первый игрок-не-вишенка — та же логика, что в setCherries().
   qs("#makeBtn").onclick = async () => {
     const res = await API.post(API_BASE + "/cherry/set", {"cherries": Array.from(cherries)});
+    if(NET_ACTIVE){ netApplyResponse(res, "Не удалось назначить вишенок"); return; }
     if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
       const turnUser = res.data.users.find(u => !u.isCherry) || res.data.users[0];
       showExecutor(turnUser);
@@ -286,6 +311,7 @@ function showExecutor(user){
 
   qs("#selectBtn").onclick = async () => {
     const res = await API.post(API_BASE + "/cherry/select", { byCherry });
+    if(NET_ACTIVE){ netApplyResponse(res, "Не удалось выбрать способ исполнения"); return; }
     if(res.ok && res.data && res.data.user){
       execByCherry = !!byCherry;
       showChoiceSlide(res.data.user, "Загадай желание!", null, res.data.wishes || [], "Загадать");
@@ -361,6 +387,11 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
     const value = qs("#wishInput").value.trim();
     if(!value) return;
     const res = await API.post(API_BASE + "/wish/create", { parentId, title:value });
+    if(NET_ACTIVE){
+      if(!res.ok){ errEl.textContent = (res.data && res.data.message) || "Не удалось добавить вариант"; return; }
+      if(!netApplyResponseData(res.data)) { netPollSoon(); }
+      return;
+    }
     if(!res.ok){
       errEl.textContent = (res.data && res.data.message) || "Не удалось добавить вариант";
       return;
@@ -375,6 +406,7 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
   makeBtn.onclick = async () => {
     if(selected == null) return;
     const res = await API.post(API_BASE + "/wish/make", { id:selected });
+    if(NET_ACTIVE){ netApplyResponse(res, "Не удалось загадать желание"); return; }
     if(res.ok && res.data){
       handleMakeResponse(res.data);
     } else {
@@ -384,6 +416,7 @@ function showChoiceSlide(user, heading, parentId, wishes, btnLabel){
 }
 
 function handleMakeResponse(data){
+  if(NET_ACTIVE){ if(!netApplyResponseData(data)) netPollSoon(); return; }
   if(data.showConditions){
     showExecutionSlide(data.user, data.wish);
   } else {
@@ -443,6 +476,12 @@ function bindConditionInteractions(root, st){
     const body = { conditions: payload };
     if(st.endpoint === API_BASE + "/wish/complete") body.saveEvents = saveEventsFlag;
     const res = await API.post(st.endpoint, body);
+    if(NET_ACTIVE){
+      if(!res.ok){ toast((res.data && res.data.message) || "Ошибка отправки"); return; }
+      saveEventsFlag = false;
+      if(!netApplyResponseData(res.data)) netPollSoon();
+      return;
+    }
     if(res.ok && res.data){
       if(st.endpoint === API_BASE + "/wish/complete") saveEventsFlag = false;
       st.onDone(res.data);
@@ -562,8 +601,8 @@ function showSavedDetail(pill, rerender){
 }
 
 /* ---------- слайд условий исполнения ---------- */
-async function showExecutionSlide(user, wish){
-  const res = await API.get(API_BASE + "/wish/conditions/list?wishId=" + wish.id);
+async function showExecutionSlide(user, wish, pre){
+  const res = (pre && pre.__net) ? { ok:true, data:pre } : await API.get(API_BASE + "/wish/conditions/list?wishId=" + wish.id);
   if(!res.ok || !res.data){ toast("Не удалось загрузить условия"); return; }
   const conditions = res.data.conditions || [];
   const cherryList = res.data.cherries || [];
@@ -626,6 +665,11 @@ async function showExecutionSlide(user, wish){
       {
         submit: async (value, errEl) => {
           const r = await API.post(API_BASE + "/wish/add", { parentId:wish.id, title:value });
+          if(NET_ACTIVE){
+            if(!r.ok){ errEl.textContent = (r.data && r.data.message) || "Не удалось добавить вопрос"; return; }
+            if(!netApplyResponseData(r.data)) netPollSoon();
+            return;
+          }
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить вопрос";
             return;
@@ -636,6 +680,12 @@ async function showExecutionSlide(user, wish){
       {
         submit: async (value, errEl) => {
           const r = await API.post(API_BASE + "/condition/create", { title:value, trigger:true });
+          if(NET_ACTIVE){
+            if(!r.ok){ errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие"; return; }
+            if(r.data && r.data.id){ conditions.push(r.data); if(st.mode === "general") st.selectedCondition = r.data.id; render(); confetti(40); }
+            netPollSoon();
+            return;
+          }
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
             return;
@@ -719,6 +769,12 @@ function showFinalSlide(data){
       {
         submit: async (value, errEl) => {
           const r = await API.post(API_BASE + "/condition/create", { title:value, trigger:false });
+          if(NET_ACTIVE){
+            if(!r.ok){ errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие"; return; }
+            if(r.data && r.data.id){ conditions.push(r.data); if(st.mode === "general") st.selectedCondition = r.data.id; render(); confetti(40); }
+            netPollSoon();
+            return;
+          }
           if(!r.ok){
             errEl.textContent = (r.data && r.data.message) || "Не удалось добавить условие";
             return;
@@ -921,6 +977,7 @@ function openHelpModal(){
             <details><summary>Что за пилюли 📌 под игрой?</summary><p>События прошлых партий, которые вы отметили галочкой «сохранить события» на финальном шаге. Щёлкните пилюлю — увидите событие целиком, крестик на ней — удалить.</p></details>
             <details><summary>Открыл игру во втором окне — вижу другую игру?</summary><p>Да, так задумано: каждая вкладка или окно браузера — отдельная партия, они не мешают друг другу. Играть компанией удобнее с одного экрана.</p></details>
             <details><summary>Кто за чем следит во время игры?</summary><p>Черенки следят за условием исполнения и сообщают вишенке, когда оно наступило. Вишенка следит за условием завершения и сама объявляет, что готово.</p></details>
+            <details><summary>Как играть компанией по ссылке?</summary><p>На первом экране нажмите «🌸 Создать сад» — игра даст ссылку, разошлите её остальным (или назовите код). Каждый открывает ссылку, вводит имя и попадает в лобби. Создатель запускает игру — дальше всё как обычно, только ходы видны всем по сети. Вишенка объявляет «Выполнено» кнопкой 🍒 в углу экрана — круг закончится у всех сразу. Если создатель вышел до игры, роль создателя переходит первому из оставшихся.</p></details>
           </div>
         </div>
         <div class="btn-row" style="margin-top:14px">
@@ -943,6 +1000,12 @@ function openHelpModal(){
 
 /* ---------- рестарт ---------- */
 document.getElementById("restartBtn").onclick = async () => {
+  if(NET_ACTIVE){
+    const r2 = await API.post(API_BASE + "/room/reset", {});
+    if(!r2.ok){ toast((r2.data && r2.data.message) || "Не удалось начать новую игру"); return; }
+    if(!netApplyResponseData(r2.data)) netPollSoon();
+    return;
+  }
   const res = await API.get(API_BASE + "/restart");
   if(res.status === 201) location.reload();
   else toast("Не удалось начать новую игру");
@@ -952,6 +1015,7 @@ document.getElementById("helpBtn").onclick = openHelpModal;
 
 /* ---------- старт ---------- */
 (async function init(){
+  if(NET_ACTIVE){ netInit(); return; }
   const res = await API.get(API_BASE + "/cherry/get");
   if(res.ok && res.data && Array.isArray(res.data.users) && res.data.users.length){
     showPlayers(res.data.users);
@@ -959,3 +1023,372 @@ document.getElementById("helpBtn").onclick = openHelpModal;
     showSetup();
   }
 })();
+
+
+/* ============================================================
+   🌸 Вишнёвый сад — сетевой режим по ссылке ?g=КОД
+   Опрос /room/status раз в 2,5 с; перерисовка только при смене
+   ревизии; во время набора текста экран не дёргается.
+   ============================================================ */
+
+let NET_SNAP = null;
+let NET_REV = -1;
+let NET_TIMER = null;
+let NET_TYPING = false;
+let NET_PENDING = null;
+let NET_LOOP = false;
+
+const netExtract = data => (data && typeof data === "object" && data.snapshot) ? data.snapshot : (data && data.stage ? data : null);
+const netSnapshotOf = res => netExtract(res && res.data);
+const netMeId = s => (s.me && typeof s.me === "object") ? s.me.id : (s.me != null ? s.me : null);
+const netMyPlayer = s => (s.players || []).find(p => p.id === netMeId(s)) || null;
+const netTurnUser = s => s.turnPlayer || ((s.players || []).find(p => p.isTurn) || null);
+const netLink = () => location.origin + location.pathname + "?g=" + encodeURIComponent(SESSION);
+const netLeaveUrl = () => location.pathname;
+
+function netApplyResponseData(data){
+  const snap = netExtract(data);
+  if(!snap) return false;
+  netRender(snap);
+  return true;
+}
+
+function netApplyResponse(res, errFallback){
+  if(!res.ok){
+    toast((res.data && res.data.message) || errFallback || "Ошибка");
+    return;
+  }
+  if(!netApplyResponseData(res.data)) netPollSoon();
+}
+
+function clearNetFloat(){
+  const el = document.getElementById("netFloatDone");
+  if(el) el.remove();
+}
+
+function netShowFloat(label, onClick){
+  clearNetFloat();
+  const b = document.createElement("button");
+  b.id = "netFloatDone";
+  b.className = "net-float";
+  b.innerHTML = label;
+  b.onclick = onClick;
+  document.body.appendChild(b);
+}
+
+/* ---------- вход в сад ---------- */
+function netShowEntrance(){
+  clearNetFloat();
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">🌸 Вишнёвый сад</h2>
+      <p class="muted center">Вас пригласили в сад — представьтесь, и создатель вас запустит</p>
+      <form id="netJoinForm" class="setup">
+        <label>Ваше имя<input id="netName" autocomplete="off"></label>
+        <div class="error" id="netJoinErr"></div>
+        <button class="btn primary big" type="submit">Войти в сад</button>
+      </form>
+    </section>`;
+  qs("#netJoinForm").onsubmit = async e => {
+    e.preventDefault();
+    const errEl = qs("#netJoinErr");
+    errEl.textContent = "";
+    const name = qs("#netName").value.trim();
+    if(!name){ errEl.textContent = "Введите имя"; return; }
+    const r = await API.post(API_BASE + "/room/join", { name });
+    if(r.ok){
+      const snap = netSnapshotOf(r);
+      if(snap){ netRender(snap); return; }
+    }
+    const msg = (r.data && r.data.message) || "Не удалось войти в сад";
+    if(r.status === 404){ netShowClosed(); return; }
+    errEl.textContent = msg;
+  };
+  qs("#netName").focus();
+}
+
+function netShowClosed(){
+  clearNetFloat();
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">Сад закрылся 🥀</h2>
+      <p class="muted center">Игра по этой ссылке уже закончилась или всех распустили</p>
+      <div class="btn-row">
+        <button class="btn primary big" id="netClosedPlay">Играть локально</button>
+      </div>
+    </section>`;
+  qs("#netClosedPlay").onclick = () => { location.href = netLeaveUrl(); };
+}
+
+/* ---------- лобби ---------- */
+function netShowLobby(s){
+  clearNetFloat();
+  const isH = !!s.isHost;
+  const players = s.players || [];
+  const mine = netMyPlayer(s);
+  const myReady = !!(mine && mine.ready);
+  app.innerHTML = `
+    <section class="slide">
+      <h2 class="center">🌸 Вишнёвый сад — лобби</h2>
+      <div class="net-share">
+        <input readonly id="netLinkInp" value="${esc(netLink())}">
+        <button class="btn" id="netCopyBtn" title="Скопировать ссылку">Скопировать</button>
+      </div>
+      <p class="muted center">Отправьте ссылку друзьям — или назовите код: <b>${esc(SESSION)}</b></p>
+      <div class="net-players">
+        ${players.map(p => `
+          <div class="net-player">
+            <span class="pill-mini" style="${pillStyle(p.id)}">${esc(p.name)}</span>
+            ${p.isHost ? '<span class="net-crown" title="Создатель">👑</span>' : ""}
+            <span class="net-ready ${p.ready ? "on" : ""}">${p.ready ? "✅ готов" : "⏳ готовится"}</span>
+            ${isH && !p.isHost ? `<button class="net-kick" data-id="${p.id}" title="Убрать из сада">✕</button>` : ""}
+          </div>`).join("") || '<p class="muted">Пока никого нет</p>'}
+      </div>
+      <div class="net-limit">
+        ${isH ? `
+          <button class="btn" id="netLimMinus" ${s.limit ? "" : "disabled"}>−</button>
+          <span class="net-lim-val">${s.limit ? "Лимит: " + esc(String(s.limit)) : "Без лимита"}</span>
+          <button class="btn" id="netLimPlus" ${s.limit >= 8 ? "disabled" : ""}>+</button>
+          <span class="muted">0 — без лимита</span>` :
+          `<span class="muted">${s.limit ? "Лимит игроков: " + esc(String(s.limit)) : "Лимит не задан"}</span>`}
+      </div>
+      <div class="btn-row">
+        <button class="btn primary big" id="netReadyBtn">${myReady ? "Я не готов" : "Я готов"}</button>
+        ${isH ? `<button class="btn green big" id="netStartBtn" ${s.canStart ? "" : "disabled"}>Начать игру</button>` : ""}
+        <button class="btn" id="netLeaveBtn">Выйти из сада</button>
+      </div>
+    </section>`;
+
+  qs("#netCopyBtn").onclick = async () => {
+    const inp = qs("#netLinkInp");
+    try {
+      await navigator.clipboard.writeText(inp.value);
+      toast("Ссылка скопирована 🌸");
+    } catch(e){
+      inp.focus(); inp.select();
+      try { document.execCommand("copy"); toast("Ссылка скопирована 🌸"); }
+      catch(e2){ toast("Скопируйте ссылку вручную"); }
+    }
+  };
+
+  qs("#netReadyBtn").onclick = async () => {
+    const r = await API.post(API_BASE + "/room/ready", { ready: !myReady });
+    netApplyResponse(r, "Не удалось переключить готовность");
+  };
+
+  const limTo = async d => {
+    const n = Math.max(0, Math.min(8, (Number(s.limit) || 0) + d));
+    const r = await API.post(API_BASE + "/room/limit", { limit: n });
+    netApplyResponse(r, "Не удалось задать лимит");
+  };
+  const plus = qs("#netLimPlus");
+  const minus = qs("#netLimMinus");
+  if(plus) plus.onclick = () => limTo(1);
+  if(minus) minus.onclick = () => limTo(-1);
+
+  const startBtn = qs("#netStartBtn");
+  if(startBtn) startBtn.onclick = async () => {
+    const r = await API.post(API_BASE + "/room/start", {});
+    netApplyResponse(r, "Не удалось начать игру");
+  };
+
+  qs("#netLeaveBtn").onclick = async () => {
+    const r = await API.post(API_BASE + "/room/leave", {});
+    netSaveToken(null);
+    if(r.ok){ location.href = netLeaveUrl(); return; }
+    toast((r.data && r.data.message) || "Не удалось выйти");
+  };
+
+  app.querySelectorAll(".net-kick").forEach(b => {
+    b.onclick = async () => {
+      const r = await API.post(API_BASE + "/room/kick", { id: Number(b.dataset.id) });
+      netApplyResponse(r, "Не удалось убрать игрока");
+    };
+  });
+}
+
+/* ---------- выбор вишенок / способа исполнения ---------- */
+function netShowCherrySel(s){
+  if(s.isHost){
+    showPlayers(s.players);
+    return;
+  }
+  netSpectator(s, "Создатель выбирает вишенок 🍒");
+}
+
+function netShowExecSel(s){
+  if(s.isMyTurn){
+    execByCherry = (s.byCherry === true || s.byCherry === false) ? s.byCherry : execByCherry;
+    showExecutor(s.turnPlayer);
+    return;
+  }
+  netSpectator(s, "Выбирает способ исполнения — 🍒 вишенкой или 🎯 над вишенкой");
+}
+
+/* ---------- сборка желания ---------- */
+function netShowWishes(s){
+  if(!s.isMyTurn){ netSpectator(s, "Собирает желание"); return; }
+  const parent = (s.wish && s.wish.id != null) ? s.wish : null;
+  const heading = parent ? parent.title : "Загадай желание!";
+  const label = parent ? "Далее" : "Загадать";
+  showChoiceSlide(s.turnPlayer, heading, parent ? parent.id : null, s.wishes || [], label);
+}
+
+function netShowExec(s){
+  if(!s.isMyTurn){ netSpectator(s, "Задаёт условие исполнения"); return; }
+  const pre = { __net: true, conditions: s.conditions || [], cherries: s.cherries || [] };
+  showExecutionSlide(s.turnPlayer, s.wish || { id:null, title:"" }, pre);
+}
+
+function netShowFinish(s){
+  if(!s.isMyTurn){ netSpectator(s, "Задаёт условие завершения"); return; }
+  showFinalSlide({
+    user: s.turnPlayer,
+    triggerConditions: s.triggerConditions || [],
+    cherries: s.cherries || [],
+    conditions: s.conditions || []
+  });
+}
+
+/* ---------- итог + кнопка «Выполнено» ---------- */
+function netShowDone(s){
+  if(s.result) showResult(s.result);
+  else netSpectator(s, "Желание собрано");
+  const mine = netMyPlayer(s);
+  if(s.needsDone && mine && mine.isCherry){
+    netShowFloat("🍒 Выполнено", async () => {
+      const r = await API.post(API_BASE + "/room/done", {});
+      netApplyResponse(r, "Не удалось объявить выполнение");
+    });
+  }
+}
+
+/* ---------- экран зрителя ---------- */
+function netPathHTML(path){
+  if(!Array.isArray(path) || !path.length) return "";
+  return `<div class="net-path">
+    ${path.map(item => {
+      if(typeof item === "string") return `<div class="net-path-row">${esc(item)}</div>`;
+      const who = (item.user && (item.user.name || item.user.id)) || item.name || "";
+      const what = item.text || item.title || item.action || "";
+      return `<div class="net-path-row">${who ? `<span class="pill-mini" style="${pillStyle(who.id || 1)}">${esc(who.name || who)}</span> ` : ""}${esc(what)}</div>`;
+    }).join("")}
+  </div>`;
+}
+
+function netSpectator(s, hint){
+  clearNetFloat();
+  const u = netTurnUser(s);
+  const execS = s.execSummary ? (typeof s.execSummary === "string" ? s.execSummary : "") : "";
+  const trigS = s.triggerSummary ? (typeof s.triggerSummary === "string" ? s.triggerSummary : "") : "";
+  app.innerHTML = `
+    <section class="slide">
+      ${u ? turnHeader(u) : '<h2 class="center">Ходит другой игрок…</h2>'}
+      <p class="muted center">${esc(hint)} — экран обновится сам</p>
+      ${netPathHTML(s.actionPath)}
+      ${execS ? `<div class="cond-final"><b>Условие исполнения:</b><div>${esc(execS)}</div></div>` : ""}
+      ${trigS ? `<div class="cond-final"><b>Условие завершения:</b><div>${esc(trigS)}</div></div>` : ""}
+    </section>`;
+}
+
+/* ---------- диспетчер стадий ---------- */
+function netRender(snap){
+  if(!snap || !snap.stage) return;
+  if(NET_TYPING){ NET_PENDING = snap; return; }
+  NET_PENDING = null;
+  NET_SNAP = snap;
+  if(typeof snap.rev === "number") NET_REV = snap.rev;
+  if(snap.code && snap.code !== SESSION){
+    SESSION = snap.code;
+    try { sessionStorage.setItem("wishencoSession", SESSION); } catch(e){}
+  }
+  clearNetFloat();
+  switch(snap.stage){
+    case "entrance":
+    case "absent":    netShowEntrance(); break;
+    case "lobby":     netShowLobby(snap); break;
+    case "cherrySel": netShowCherrySel(snap); break;
+    case "execSel":   netShowExecSel(snap); break;
+    case "wishes":    netShowWishes(snap); break;
+    case "exec":      netShowExec(snap); break;
+    case "finish":    netShowFinish(snap); break;
+    case "done":      netShowDone(snap); break;
+    case "closed":    netShowClosed(); break;
+    default:          netSpectator(snap, "Ходит другой игрок");
+  }
+}
+
+/* ---------- создание сада с первого экрана ---------- */
+function netCreateFlow(){
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="modal">
+        <h3 style="margin:0">Создать вишнёвый сад 🌸</h3>
+        <p class="muted" style="margin:2px 0 8px">Вы станете создателем и получите ссылку для друзей</p>
+        <input id="netCreateName" autocomplete="off" placeholder="Ваше имя">
+        <div class="error" id="netCreateErr"></div>
+        <div class="btn-row" style="margin-top:8px">
+          <button class="btn primary" id="netCreateOk">Создать сад</button>
+          <button class="btn" id="netCreateCancel">Отмена</button>
+        </div>
+      </div>
+    </div>`;
+  const close = () => { modalRoot.innerHTML = ""; };
+  qs("#netCreateCancel").onclick = close;
+  qs("#ovl").onclick = e => { if(e.target.id === "ovl") close(); };
+  qs("#netCreateOk").onclick = async () => {
+    const errEl = qs("#netCreateErr");
+    errEl.textContent = "";
+    const name = qs("#netCreateName").value.trim();
+    if(!name){ errEl.textContent = "Введите имя"; return; }
+    const r = await API.post(API_BASE + "/room/create", { name });
+    if(!r.ok){ errEl.textContent = (r.data && r.data.message) || "Не удалось создать сад"; return; }
+    const d = r.data || {};
+    const tok = d.token || d.playerToken || d.player_token;
+    if(tok) netSaveToken(tok);
+    const code = d.code || d.roomCode || d.room;
+    if(code && code !== SESSION){
+      SESSION = code;
+      try { sessionStorage.setItem("wishencoSession", SESSION); } catch(e){}
+    }
+    history.replaceState(null, "", location.pathname + "?g=" + encodeURIComponent(SESSION));
+    close();
+    if(!netApplyResponseData(d)) netPollSoon();
+  };
+  qs("#netCreateName").focus();
+}
+
+/* ---------- опрос ---------- */
+async function netPoll(){
+  if(!NET_ACTIVE || !NET_LOOP) return;
+  clearTimeout(NET_TIMER);
+  let snap = null;
+  try {
+    const r = await API.get(API_BASE + "/room/status");
+    snap = netSnapshotOf(r);
+  } catch(e){}
+  if(snap){
+    if(NET_TYPING){ NET_PENDING = snap; }
+    else if(typeof snap.rev !== "number" || snap.rev !== NET_REV || snap.stage === "done") netRender(snap);
+  }
+  NET_TIMER = setTimeout(netPoll, 2500);
+}
+
+function netPollSoon(){
+  if(!NET_ACTIVE) return;
+  clearTimeout(NET_TIMER);
+  NET_TIMER = setTimeout(netPoll, 150);
+}
+
+function netInit(){
+  if(NET_LOOP) return;
+  NET_LOOP = true;
+  document.addEventListener("focusin", e => {
+    if(e.target.matches("input, textarea")) NET_TYPING = true;
+  });
+  document.addEventListener("focusout", () => {
+    NET_TYPING = false;
+    if(NET_PENDING){ const p = NET_PENDING; NET_PENDING = null; netRender(p); }
+  });
+  netPollSoon();
+}

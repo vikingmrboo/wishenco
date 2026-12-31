@@ -28,3 +28,6 @@
 7. Катя добавила "Условие завершения" 2 глотка, и не стала разделять их между вишенками
 8. Юля или Катя заметила что в фильие попрощались и сообщила Мише.
 9. Миша выпил воды и сказал что сделал 2 глотка
+## License
+
+This project is licensed under the **[Viking Visible Attribution License (VVAL-1.0)](https://github.com/vval-license)** — see [LICENSE](LICENSE) for details.
